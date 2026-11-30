@@ -10,6 +10,11 @@ Recognition: a couple of times a second a clear, front-on look at the tracked pe
 into a face print and compared with the people Piper has met (faces/, never in git). Who is
 present goes to the assistant over the vision hub (hub.py); the assistant asks strangers their
 name and sends back ENROLL, and the next few good looks are stored under that name.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+History:
+    1.1.0  2026-11-29  Follows with pan only when the head has no tilt servo (servos.has_tilt False).
+    1.0.0  -           earlier work, unversioned (git history)
 """
 import sys
 import time
@@ -98,6 +103,7 @@ def main():
                 home_after_s=fcfg["home_after_s"]))
             servos.torque(True)
             servos.move(*fcfg["home"], speed=400, acc=10)                    # start looking ahead, gently
+            print(f"[Vision] Following faces: {'pan and tilt' if servos.has_tilt else 'pan only'}")
     last_follow = 0.0
     hub = Hub(cfg["events_port"], recognition=recognizer is not None)
     hub.start()
@@ -195,6 +201,8 @@ def main():
             pos = servos.position()
             if pos is not None:
                 h_err, v_err = tracker.angles(target) if target is not None else (None, None)
+                if v_err is not None and not servos.has_tilt:
+                    v_err = 0.0                                                # pan-only head: no tilt to chase
                 goal = follower.update(now, pos[0], pos[1], h_err, v_err)
                 if goal is not None:
                     if target is None:

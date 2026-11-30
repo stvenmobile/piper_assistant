@@ -40,6 +40,7 @@ weather:
 vision:
   follow:
     enabled: true
+    tilt_id: null        # head v7 is pan-only (was 2 for head v6's tilt servo)
     pan_limits: [-60, 60]
     tilt_limits: [-16, 50]
     home: [0, 0]

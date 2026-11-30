@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-11-25
+Version 1.3.1 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.3.1  2026-11-29  Note: vision.follow.tilt_id null = pan-only head.
     1.3.0  2026-11-25  health.post_url / post_every_s: the monitor sends live snapshots and reports to the dashboard.
     1.2.0  2026-11-24  health section (piper_health).
     1.1.0  2026-11-24  Chat model qwen3:14b (thinking off); research only 02:00-08:00 (pause 08:00-02:00 daily).
@@ -103,7 +104,7 @@ DEFAULTS: dict = {
             "enabled": True,
             "port": "auto",               # "auto" = the adapter's CH343 USB ID, else e.g. /dev/ttyACM0
             "baud": 1000000,
-            "pan_id": 1, "tilt_id": 2,
+            "pan_id": 1, "tilt_id": 2,        # tilt_id: null in config.yaml for a pan-only head (head v7)
             "pan_dir": -1, "tilt_dir": -1,    # raw servo direction -> robot convention (checked on the robot 2026-11-22)
             "pan_limits": [-60, 60],      # tested on the robot 2026-11-22: no strain on the head's cables
             "tilt_limits": [-16, 50],     # robot 2026-11-22: 0 = head level; -19 touches nose-down (also stored in the servo)
