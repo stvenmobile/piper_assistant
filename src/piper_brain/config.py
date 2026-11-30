@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.3.1 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.4.0  2026-11-29  calendar section (piper_calendar); PIPER_CALENDAR_URLS from .env.
     1.3.1  2026-11-29  Note: vision.follow.tilt_id null = pan-only head.
     1.3.0  2026-11-25  health.post_url / post_every_s: the monitor sends live snapshots and reports to the dashboard.
     1.2.0  2026-11-24  health section (piper_health).
@@ -226,6 +227,23 @@ DEFAULTS: dict = {
         "location": "Matthews,NC",
         "cache_minutes": 10,
     },
+    # Google Calendar, read-only, through each calendar's secret iCal address (piper_calendar).
+    # The addresses go in .env as PIPER_CALENDAR_URLS (space separated) - never here or in git.
+    "calendar": {
+        "enabled": True,
+        "urls": "",                       # from PIPER_CALENDAR_URLS
+        "owner": "Steve",                 # reminders and the agenda are for this person only
+        "refresh_minutes": 5,
+        "horizon_days": 14,               # how far ahead the feed is read
+        "agenda_days": 7,                 # what the conversation model sees
+        "agenda_max_events": 15,
+        "lead_minutes": 15,               # "Dentist at 3 PM, in 15 minutes"
+        "evening_hour": 20,               # from 8 PM: early events tomorrow ...
+        "morning_cutoff_hour": 10,        #   ... = starting before 10 AM
+        "all_day_hour": 7,                # all-day events: said once, from 7 AM
+        "quiet_hours": "22:00-07:00",     # no reminders in this window ("" = none)
+        "need_presence": True,            # with vision: only when the owner is in view
+    },
 }
 
 # environment variable -> (section, key)
@@ -238,6 +256,7 @@ ENV_OVERRIDES = {
     "OPENALEX_API_KEY": ("research", "openalex_api_key"),   # keep the key in .env (git-ignored), not config.yaml
     "PIPER_RESEARCH_ENABLED": ("research", "enabled"),     # per machine: false on the Orin once piper-mind
     "PIPER_DASHBOARD_ENABLED": ("dashboard", "enabled"),   #   runs research and the dashboard
+    "PIPER_CALENDAR_URLS": ("calendar", "urls"),           # secret iCal addresses: .env only
 }
 
 

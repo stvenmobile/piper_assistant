@@ -1,8 +1,10 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-24
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.2.0  2026-11-29  Calendar: the owner's agenda (self.agenda, set by main.py) goes in the context, with
+                       a rule never to invent events.
     1.1.0  2026-11-24  Thinking mode off for qwen3 (llm.think); any <think> block is removed before speaking.
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -102,6 +104,8 @@ class PiperSupervisor:
             self.llm = ChatOllama(**kw)
         self.max_sentences = llm_cfg.get("reply_max_sentences", 3)
         self.system_prompt = SystemMessage(content=load_system_prompt())
+        self.agenda = None                    # () -> the calendar agenda text (main.py sets it), or None
+        self.agenda_owner = str(CONFIG.get("calendar", {}).get("owner", "") or "")
         # build the graph first: it used to be built at the end of the warm-up, so a question asked
         # while the model was still loading crashed Piper ('PiperSupervisor' has no attribute 'graph')
         self.graph = self._build_graph()
@@ -185,6 +189,13 @@ class PiperSupervisor:
         )
 
         context_prompt = self.system_prompt.content + temporal_context
+        agenda = self._agenda_for(state.get("active_user"))
+        if agenda:
+            context_prompt += (
+                f"\n\nCALENDAR ({self.agenda_owner}'s Google Calendar, local times):\n{agenda}\n"
+                "Answer calendar questions only from this list. Never invent, move or guess events; "
+                "if a day isn't listed, say you can only see the next week."
+            )
         if state.get("user_context"):
             context_prompt += f"\n\nActive User Profile:\n{state['user_context']}"
 
@@ -204,6 +215,16 @@ class PiperSupervisor:
 
         state["messages"] = state["messages"][-max_turns:]
         return state
+
+    def _agenda_for(self, user) -> str:
+        """The agenda, but only for the calendar's owner (a visitor doesn't get Steve's appointments)."""
+        if self.agenda is None or not user or user.lower() != self.agenda_owner.lower():
+            return ""
+        try:
+            return self.agenda() or ""
+        except Exception as e:
+            print(f"[Supervisor] Calendar agenda failed: {e}")
+            return ""
 
     def autonomous_introspection_node(self, state: PiperBrainState) -> PiperBrainState:
         topic = "Manifold Curvature Analysis (Residual Layers 8-12)"

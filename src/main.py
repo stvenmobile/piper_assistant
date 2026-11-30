@@ -5,6 +5,12 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
     python3 src/main.py --quiet    do not disturb: the microphone is never opened and Piper
                                    never speaks (also /quiet); research, vision and the head
                                    still run. 'q' + Enter exits either way.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+History:
+    1.1.0  2026-11-29  Calendar: reminders spoken when the owner is in view (piper_calendar), and the agenda
+                       handed to the supervisor for "what's on my calendar?".
+    1.0.0  -           earlier work, unversioned (git history)
 """
 
 import sys
@@ -13,6 +19,7 @@ import time
 import re
 import select
 import threading
+from datetime import datetime
 
 os.environ["ORT_LOGGING_LEVEL"] = "3"
 
@@ -48,6 +55,7 @@ from piper_brain.research_hold import ResearchHold, just_attention
 from piper_brain.supervisor import PiperSupervisor, PiperBrainState
 from piper_brain.state import AgentState, create_initial_state, append_and_truncate_message
 from piper_brain.journal import ActivityJournal
+from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
 from piper_skills import Context
@@ -165,6 +173,39 @@ def main():
 
     face_test = FaceTest(expression, say)       # "Piper, smile", "show me your faces", ...
 
+    # Calendar: reminders for its owner when Piper can see them, and the agenda for the model
+    cal_cfg = CONFIG["calendar"]
+    calendar = CalendarFeed.from_config(cal_cfg).start()
+    reminders = Reminders.from_config(calendar, cal_cfg) if calendar.enabled else None
+    if calendar.enabled:
+        supervisor.agenda = lambda: calendar.agenda_text(days=int(cal_cfg["agenda_days"]),
+                                                         max_events=int(cal_cfg["agenda_max_events"]))
+    else:
+        print("[Calendar] Off (no PIPER_CALENDAR_URLS in .env)")
+    last_reminder_check = 0.0
+
+    def owner_in_view() -> bool:
+        """The calendar's owner is in front of Piper - or vision can't tell (then just say it)."""
+        if not cal_cfg["need_presence"] or not vision.enabled or not vision.connected:
+            return True
+        p = vision.who()
+        return bool(p["present"] and (p["who"] or "").lower() == str(cal_cfg["owner"]).lower())
+
+    def check_reminders():
+        """Say any calendar reminders that are due (each once), if the owner is here."""
+        nonlocal last_reminder_check
+        if reminders is None or time.time() - last_reminder_check < 15:
+            return
+        last_reminder_check = time.time()
+        if not owner_in_view():
+            return
+        due = reminders.due(datetime.now().astimezone())
+        if due:
+            text = " ".join(due)
+            journal.log("CALENDAR", "Reminder", text)
+            say(text)
+            state["last_interaction_time"] = time.time()        # they may answer ("thanks, Piper")
+
     def pause_research(user_text: str) -> bool:
         """A conversation is starting: hold research on piper-mind and get the chat model loaded.
         If research was running, say so while it pauses ("Research in progress..." on the mouth).
@@ -213,6 +254,10 @@ def main():
                 print(f"\n[State Transition] ENGAGED -> IDLE ({ENGAGED_TIMEOUT_SECONDS}s inactivity reached)")
                 journal.log("STATE", "ENGAGED -> IDLE", f"Inactivity window exceeded ({ENGAGED_TIMEOUT_SECONDS}s).")
                 set_status(state, "IDLE")
+
+            # 1b. Calendar reminders (between turns; only when the owner is in view)
+            if state["status"] in ("IDLE", "ENGAGED"):
+                check_reminders()
 
             # 2. State-dependent listening strategy
             if state["status"] == "IDLE":
