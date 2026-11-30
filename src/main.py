@@ -6,8 +6,9 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
                                    never speaks (also /quiet); research, vision and the head
                                    still run. 'q' + Enter exits either way.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.2.0  2026-11-29  The running dialog (everything heard and said) goes to the vision preview page.
     1.1.0  2026-11-29  Calendar: reminders spoken when the owner is in view (piper_calendar), and the agenda
                        handed to the supervisor for "what's on my calendar?".
     1.0.0  -           earlier work, unversioned (git history)
@@ -137,6 +138,7 @@ def main():
     def talk(state: AgentState, text: str, mood: str = "neutral"):
         """Say `text`. The mouth shows "thinking" while the voice is synthesized and starts talking when the
         sound starts (synthesis takes a moment, longer for long replies)."""
+        vision.transcript("Piper", text, role="piper")         # the preview page's running dialog
         if state["status"] != "IDLE":                 # (the startup greeting: stay dark until the sound starts)
             set_status(state, "PROCESSING")
         speaker.speak(text, on_start=lambda: set_status(state, "SPEAKING", mood))
@@ -154,6 +156,22 @@ def main():
     # she doesn't know by name - piper_skills/meet_person.py). Without it, the old default.
     vision = VisionClient()
     active_user = None
+
+    # everything Piper hears goes to the preview page's dialog, under the name of whoever is in view
+    def heard_by_name() -> str:
+        p = vision.who()
+        return p["who"] if p["present"] and p["who"] else (active_user or "Someone")
+
+    def logged(listen):
+        def wrapper(*a, **k):
+            text = listen(*a, **k)
+            if text:
+                vision.transcript(heard_by_name(), text, role="person")
+            return text
+        return wrapper
+
+    listener.listen_for_wake_word_and_command = logged(listener.listen_for_wake_word_and_command)
+    listener.listen_command_window = logged(listener.listen_command_window)
 
     def say(text: str, mood: str = "neutral"):
         print(f"[Piper]: {text}")

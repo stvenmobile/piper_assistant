@@ -10,20 +10,31 @@ piper_vision.client.VisionClient.
                         FORGOTTEN {name, ok}
     clients -> vision   ENROLL {name, track}    learn tracked person `track`'s face as `name`
                         FORGET {name}
+                        TRANSCRIPT {who, role, text}   a line of dialog for the preview page
+                            role: "piper" (she said it) or "person" (she heard it)
 
 New clients get the current PRESENCE straight away. Commands are queued for the vision loop
-(the only thread that touches the camera and the face library).
+(the only thread that touches the camera and the face library); TRANSCRIPT lines go straight into
+the transcript buffer instead, so they keep coming even if the camera stalls.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+History:
+    1.1.0  2026-11-29  TRANSCRIPT lines into self.transcript (the preview page's running dialog).
+    1.0.0  -           earlier work, unversioned (git history)
 """
 import queue
 import socket
 import threading
 
 from piper_head import protocol
+from piper_vision.transcript import Transcript
 
 
 class Hub:
-    def __init__(self, port: int, host: str = "127.0.0.1", recognition: bool = True):
+    def __init__(self, port: int, host: str = "127.0.0.1", recognition: bool = True,
+                 transcript: Transcript | None = None):
         self.addr = (host, port)
+        self.transcript = transcript if transcript is not None else Transcript()
         self.recognition = recognition
         self.commands: queue.Queue = queue.Queue()
         self.clients: list[socket.socket] = []
@@ -58,7 +69,11 @@ class Hub:
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
                     msg = protocol.decode(line)
-                    if msg:
+                    if not msg:
+                        continue
+                    if msg.get("t") == "TRANSCRIPT":
+                        self.transcript.add(msg.get("who"), msg.get("text"), msg.get("role", "person"))
+                    else:
                         self.commands.put(msg)
         except OSError:
             pass

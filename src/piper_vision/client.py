@@ -4,7 +4,16 @@ Client for the vision service - how the assistant knows who is in front of it.
 A background thread keeps a connection to the vision service (retrying every couple of
 seconds), tracks the latest PRESENCE, and hands other replies (ENROLLED, ...) to whoever is
 waiting for them. Never raises; `connected` says whether vision is actually there.
+
+It also sends the running dialog to the vision preview page (`transcript`); lines said while
+vision isn't connected yet are kept (the last 50) and sent when it is.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+History:
+    1.1.0  2026-11-29  transcript(): dialog lines for the preview page.
+    1.0.0  -           earlier work, unversioned (git history)
 """
+from collections import deque
 import queue
 import socket
 import threading
@@ -28,6 +37,7 @@ class VisionClient:
         self.away: dict = {}            # name -> how long they'd been gone before this visit
         self.replies: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
+        self.pending: deque = deque(maxlen=50)          # transcript lines waiting for a connection
         if self.enabled:
             threading.Thread(target=self._run, daemon=True).start()
 
@@ -88,6 +98,22 @@ class VisionClient:
         msg = self._wait(("FORGOTTEN",), timeout)
         return bool(msg and msg.get("ok"))
 
+    def transcript(self, who: str, text: str, role: str = "person"):
+        """A line of dialog for the preview page (role "piper" = she said it). Never blocks."""
+        if not self.enabled or not text:
+            return
+        msg = {"t": "TRANSCRIPT", "who": who, "role": role, "text": text}
+        with self.lock:
+            self.pending.append(msg)
+        self._flush()
+
+    def _flush(self):
+        with self.lock:
+            while self.pending:
+                if not self._send(self.pending[0]):
+                    return
+                self.pending.popleft()
+
     # --- plumbing ------------------------------------------------------------------------------
     def _drain(self):
         while not self.replies.empty():
@@ -123,6 +149,7 @@ class VisionClient:
                 time.sleep(self.RETRY_S)
                 continue
             self.sock, self.connected = sock, True
+            self._flush()                                   # dialog said before vision was up
             buf = b""
             try:
                 while True:

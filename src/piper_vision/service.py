@@ -11,8 +11,9 @@ into a face print and compared with the people Piper has met (faces/, never in g
 present goes to the assistant over the vision hub (hub.py); the assistant asks strangers their
 name and sends back ENROLL, and the next few good looks are stored under that name.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.2.0  2026-11-29  The preview page shows the running dialog (vision.transcript_lines lines, from the hub).
     1.1.0  2026-11-29  Follows with pan only when the head has no tilt servo (servos.has_tilt False).
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -33,6 +34,7 @@ from piper_vision.follow import FollowConfig, Follower
 from piper_vision.hub import Hub
 from piper_vision.preview import Preview
 from piper_vision.tracker import Tracker
+from piper_vision.transcript import Transcript
 
 
 def draw(frame, boxes, target, info: str, label: str = ""):
@@ -105,9 +107,10 @@ def main():
             servos.move(*fcfg["home"], speed=400, acc=10)                    # start looking ahead, gently
             print(f"[Vision] Following faces: {'pan and tilt' if servos.has_tilt else 'pan only'}")
     last_follow = 0.0
-    hub = Hub(cfg["events_port"], recognition=recognizer is not None)
+    hub = Hub(cfg["events_port"], recognition=recognizer is not None,
+              transcript=Transcript(cfg["transcript_lines"]))
     hub.start()
-    preview = Preview(cfg["preview_port"]) if cfg["preview_port"] else None
+    preview = Preview(cfg["preview_port"], hub.transcript) if cfg["preview_port"] else None
     if preview:
         preview.start()
         print(f"[Vision] Preview on http://0.0.0.0:{cfg['preview_port']}/")
