@@ -8,8 +8,9 @@ For tuning and debugging - it serves whatever JPEG the vision loop last handed i
     /stream               the camera, MJPEG
     /transcript?since=N   dialog lines numbered above N, as JSON
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.2.0  2026-11-29  A divider after the lines remembered from before the last restart.
     1.1.0  2026-11-29  Dialog panel and /transcript.
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -35,6 +36,7 @@ PAGE = b"""<!doctype html><meta charset=utf-8><meta name=viewport content="width
   .piper .who{color:#5fd3c6} .person .who{color:#e8e8e8}
   .piper .x{color:#bfeee9}
   .gap{color:#777;font-size:12px;text-align:center;margin:6px 0 10px}
+  .restart{color:#777;font-size:12px;text-align:center;margin:10px 0;border-top:1px solid #2a2a2a;padding-top:6px}
   .empty{color:#666;font-style:italic}
   @media (max-width:800px){#wrap{flex-direction:column;height:auto}#side{height:60vh}}
 </style>
@@ -63,7 +65,7 @@ async function poll(){
       const none=document.getElementById('none'); if(none) none.remove();
       const atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
       if(next>0 && j.first>next+1){ const g=document.createElement('p'); g.className='gap'; g.textContent='(older lines dropped)'; log.appendChild(g); }
-      j.lines.forEach(add);
+      j.lines.forEach(l=>{ add(l); if(l.n===j.restored_upto){ const d=document.createElement('p'); d.className='restart'; d.textContent='Piper restarted - the lines above are from before'; log.appendChild(d);} });
       while(log.querySelectorAll('.l').length>max) log.removeChild(log.firstChild);
       next=j.next; if(atEnd) log.scrollTop=log.scrollHeight;
     }
@@ -120,7 +122,7 @@ class Preview:
                     except ValueError:
                         since = 0
                     data = (preview.transcript.since(since) if preview.transcript is not None
-                            else {"lines": [], "next": 0, "first": 1, "max": 0})
+                            else {"lines": [], "next": 0, "first": 1, "max": 0, "restored_upto": 0})
                     body = json.dumps(data).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")

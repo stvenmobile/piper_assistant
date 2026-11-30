@@ -11,8 +11,9 @@ into a face print and compared with the people Piper has met (faces/, never in g
 present goes to the assistant over the vision hub (hub.py); the assistant asks strangers their
 name and sends back ENROLL, and the next few good looks are stored under that name.
 
-Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.3.0  2026-11-29  The dialog is kept in vision.transcript_file and read back at start-up.
     1.2.0  2026-11-29  The preview page shows the running dialog (vision.transcript_lines lines, from the hub).
     1.1.0  2026-11-29  Follows with pan only when the head has no tilt servo (servos.has_tilt False).
     1.0.0  -           earlier work, unversioned (git history)
@@ -26,7 +27,7 @@ if __package__ in (None, ""):
 
 import cv2
 
-from piper_brain.config import CONFIG
+from piper_brain.config import CONFIG, ROOT_DIR
 from piper_vision.camera import open_camera, quiet_jpeg_warnings
 from piper_vision.detector import FaceDetector
 from piper_vision.faces import FaceLibrary, Identity, usable_face
@@ -108,7 +109,8 @@ def main():
             print(f"[Vision] Following faces: {'pan and tilt' if servos.has_tilt else 'pan only'}")
     last_follow = 0.0
     hub = Hub(cfg["events_port"], recognition=recognizer is not None,
-              transcript=Transcript(cfg["transcript_lines"]))
+              transcript=Transcript(cfg["transcript_lines"],
+                                    ROOT_DIR / cfg["transcript_file"] if cfg["transcript_file"] else None))
     hub.start()
     preview = Preview(cfg["preview_port"], hub.transcript) if cfg["preview_port"] else None
     if preview:

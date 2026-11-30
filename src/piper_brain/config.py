@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
 History:
+    1.6.0  2026-11-29  vision.transcript_file: the dialog persists across restarts.
     1.5.0  2026-11-29  vision.transcript_lines (the preview page's dialog).
     1.4.0  2026-11-29  calendar section (piper_calendar); PIPER_CALENDAR_URLS from .env.
     1.3.1  2026-11-29  Note: vision.follow.tilt_id null = pan-only head.
@@ -89,7 +90,9 @@ DEFAULTS: dict = {
         "score": 0.8,                     # YuNet confidence threshold
         "lost_s": 0.8,                    # let go of a target unseen this long
         "preview_port": 8081,             # live preview page (0 = off)
-        "transcript_lines": 500,          # the preview page's running dialog keeps this many lines (memory only)
+        "transcript_lines": 500,          # the preview page's running dialog keeps this many lines ...
+        "transcript_file": "log/dialog.txt",   # ... and the file it's kept in across restarts ("" = memory only;
+                                          #   relative to the repo; log/ is git-ignored)
         "events_port": 8771,              # the vision hub: who is present, enrolment (localhost)
         # face recognition (SFace) - faces/ holds the face prints, never in git
         "recognize": True,
