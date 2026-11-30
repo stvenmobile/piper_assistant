@@ -38,6 +38,7 @@ weather:
 
 # ---- the robot (only the Jetson runs these; piper-mind ignores them) ----
 vision:
+  transcript_lines: 2000   # the preview page's running dialog (memory only, ~1 MB)
   follow:
     enabled: true
     tilt_id: null        # head v7 is pan-only (was 2 for head v6's tilt servo)
