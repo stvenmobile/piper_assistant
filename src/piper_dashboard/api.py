@@ -1,6 +1,15 @@
 """
 The dashboard's data: plain functions over a (read-only) MemoryStore, returning JSON-ready dicts.
 server.py maps URLs onto them; tests call them directly.
+
+Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
+History:
+    1.2.0  2026-12-01  Piper herself: self_context, self_detail, delete_self_fact, retire_self_question; the
+                       owner's question alternates between about him and about her (one about her a day).
+    1.1.0  2026-12-01  The people Piper knows: people_list, person_detail, person_context, next_question,
+                       record_question, add_conversation, forget_person, delete_person_fact,
+                       retire_person_question (short-lived connections, piper_memory/people.py).
+                       First version block in this file.
 """
 import json
 from datetime import datetime, timezone
@@ -481,3 +490,175 @@ def reports(mem, kind: str = "", limit: int = 60) -> list[dict]:
 def report(mem, report_id: int) -> dict | None:
     r = mem.db.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
     return {**dict(r), "data": json.loads(r["data"])} if r else None
+
+
+# ---- the people Piper knows (piper_memory/people.py) -----------------------------------------------------
+# Reads and writes both go through a short-lived connection of their own (the dashboard's main store is
+# read-only); people facts have no in-RAM index, so the dashboard can change them directly.
+def _people(db_path):
+    from piper_memory.people import People
+    return People.open(db_path)
+
+
+def _bank():
+    from piper_brain.config import CONFIG, ROOT_DIR
+    from piper_memory.people import load_bank
+    return load_bank(ROOT_DIR / CONFIG["people"]["questions_file"])
+
+
+def _self_bank():
+    from piper_brain.config import CONFIG, ROOT_DIR
+    from piper_memory.people import load_bank
+    return load_bank(ROOT_DIR / CONFIG["people"]["self_questions_file"])
+
+
+def _owner() -> str:
+    from piper_brain.config import CONFIG
+    return str(CONFIG["people"].get("owner") or "").strip()
+
+
+def people_list(db_path) -> list[dict]:
+    p = _people(db_path)
+    try:
+        return p.all()
+    finally:
+        p.close()
+
+
+def person_detail(db_path, name: str) -> dict | None:
+    p = _people(db_path)
+    try:
+        person = p.get(name)
+        if not person:
+            return None
+        return {**person, "facts": p.facts(name, current_only=False), "questions": p.questions(name),
+                "conversations": p.conversations(name, limit=10)}
+    finally:
+        p.close()
+
+
+def person_context(db_path, name: str, max_facts: int = 8) -> dict:
+    """For conversation (the Orin): what Piper knows about `name` ({} if nothing)."""
+    p = _people(db_path)
+    try:
+        return p.context(name, max_facts) or {}
+    finally:
+        p.close()
+
+
+def pick_question(people, me, name: str, bank, self_bank, ask_min_hours: float, owner: str,
+                  self_min_hours: float = 24, at=None) -> dict | None:
+    """The one question for this visit. For the owner it alternates: about him, then about Piper herself
+    (at most one about her a day), and so on - whichever is due and still has questions left."""
+    q_person = people.next_question(name, bank, ask_min_hours, at=at)
+    if not owner or name.strip().lower() != owner.lower() or not people.visit_due(name, ask_min_hours, at):
+        return q_person
+    q_self = me.next_question(self_bank, self_min_hours, at=at)
+    last_person, last_self = people.last_question_at(name), me.last_asked()
+    her_turn = last_self is None or (last_person is not None and last_person > last_self)
+    if q_self and (her_turn or not q_person):
+        return q_self
+    return q_person
+
+
+def next_question(db_path, name: str) -> dict:
+    """The one question for this visit: {"question": {"id", "key", "text", "about"?} | None}."""
+    from piper_brain.config import CONFIG
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        return {"question": pick_question(p, SelfStore(p.db, p.lock), name, _bank(), _self_bank(),
+                                          float(CONFIG["people"]["ask_min_hours"]), _owner(),
+                                          float(CONFIG["people"].get("self_min_hours", 24)))}
+    finally:
+        p.close()
+
+
+def record_question(db_path, name: str, body: dict) -> bool:
+    """What happened to the visit's question; body["about"] == "self" for a question about Piper."""
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        outcome = str(body.get("outcome", ""))
+        if outcome not in ("answered", "declined"):
+            return False
+        answer = str(body.get("answer", ""))[:2000]
+        if body.get("about") == "self":
+            p.mark_asked(name, at=body.get("at"))
+            return SelfStore(p.db, p.lock).record_question(int(body.get("id", 0)), outcome, answer, asked_of=name,
+                                                           at=body.get("at"))
+        return p.record_question(name, int(body.get("id", 0)), outcome, answer, at=body.get("at"))
+    finally:
+        p.close()
+
+
+def self_context(db_path) -> dict:
+    """For conversation (the Orin): what piper-mind knows about Piper - Steve's facts, her research brief."""
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        return SelfStore(p.db, p.lock).context()
+    finally:
+        p.close()
+
+
+def self_detail(db_path) -> dict:
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        me = SelfStore(p.db, p.lock)
+        me.seed_questions(_self_bank())
+        return {"facts": me.facts(current_only=False), "questions": me.questions(), "owner": _owner()}
+    finally:
+        p.close()
+
+
+def delete_self_fact(db_path, fact_id: int) -> bool:
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        return SelfStore(p.db, p.lock).delete_fact(fact_id)
+    finally:
+        p.close()
+
+
+def retire_self_question(db_path, qid: int) -> bool:
+    from piper_memory.self_store import SelfStore
+    p = _people(db_path)
+    try:
+        return SelfStore(p.db, p.lock).retire_question(qid)
+    finally:
+        p.close()
+
+
+def add_conversation(db_path, body: dict) -> dict:
+    p = _people(db_path)
+    try:
+        cid = p.add_conversation(body, _bank())
+        return {"ok": True, "id": cid}
+    finally:
+        p.close()
+
+
+def forget_person(db_path, name: str) -> dict:
+    p = _people(db_path)
+    try:
+        return p.forget(name)
+    finally:
+        p.close()
+
+
+def delete_person_fact(db_path, fact_id: int) -> bool:
+    p = _people(db_path)
+    try:
+        return p.delete_fact(fact_id)
+    finally:
+        p.close()
+
+
+def retire_person_question(db_path, question_id: int) -> bool:
+    p = _people(db_path)
+    try:
+        return p.retire_question(question_id)
+    finally:
+        p.close()

@@ -1,0 +1,34 @@
+# The questions Piper asks the people she knows - one per visit at most (people.ask_min_hours),
+# never one that was already answered or declined. Asked in this order: the "first" ones first
+# (a first meeting starts here), then the "later" ones.
+#
+# Light, family-appropriate subjects only: hobbies, interests, what someone enjoys, age. No health,
+# money, relationships, religion or politics - the nightly digest won't keep those even if offered.
+#
+# Each question needs a key that never changes (Piper remembers per person which keys are done);
+# adding a question here reaches everyone at their next visit. To stop asking one, delete it here
+# and retire it on the dashboard's People tab.
+#
+# Version 1.0.0 - created 2026-12-01, last modified 2026-12-01
+
+first:
+  - key: fun
+    text: "What do you like to do for fun?"
+  - key: hobbies
+    text: "Do you have a hobby you really enjoy?"
+
+later:
+  - key: age
+    text: "How old are you, if you don't mind me asking?"
+  - key: interests
+    text: "What's something you find really interesting right now?"
+  - key: working_on
+    text: "Are you working on any projects these days?"
+  - key: learn_about
+    text: "Is there anything you'd like me to learn about?"
+  - key: looking_forward
+    text: "What's something you're looking forward to?"
+  - key: learning
+    text: "Is there something you've been learning lately?"
+  - key: how_to_talk
+    text: "When we talk, do you like short answers, or more detail?"

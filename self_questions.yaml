@@ -1,0 +1,24 @@
+# The questions Piper asks Steve (people.owner) about herself - at most one a day, alternating with
+# his own questions (people_questions.yaml), never one already answered or declined. Asked in order.
+# Each needs a key that never changes. To stop asking one, delete it here and retire it on the
+# dashboard's People tab (the Piper card).
+#
+# Version 1.0.0 - created 2026-12-01, last modified 2026-12-01
+
+first:
+  - key: town
+    text: "Which town do we live in? I'd like to know where I am."
+  - key: room
+    text: "Which room am I in?"
+  - key: why_built
+    text: "Why did you build me?"
+  - key: name
+    text: "Why did you call me Piper?"
+  - key: first_on
+    text: "When was I first switched on?"
+  - key: makers
+    text: "Which AI models helped build me?"
+  - key: before
+    text: "What came before me - what did I look like at first?"
+  - key: hopes
+    text: "What do you hope I'll be able to do one day?"

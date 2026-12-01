@@ -8,7 +8,16 @@ Meet a person: Piper only helps people she knows by name.
   * Someone who won't say is told they can say goodbye; after "goodbye" she leaves them be
     until they walk away and come back.
   * Someone she knows gets "Welcome back, Steve!" (not again if they were here a few minutes ago).
-  * "Forget me" deletes their face prints.
+  * "Forget me" (or "forget everything about me") deletes their face prints AND everything she
+    knows about them (piper-mind's people tables).
+  * "What do you know about me?" - she says (the portrait piper-mind keeps).
+  * With get_to_know (piper_skills/get_to_know.py), a first meeting and a welcome back after a real
+    absence end with her one question for the visit, instead of "How can I help?".
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+History:
+    1.1.0  2026-12-01  The one question per visit (get_to_know); "forget me" forgets what she knows too;
+                       "what do you know about me?". First version block in this file.
 
 Without vision (service down, or recognition unavailable) the gate stays open - Piper behaves
 as she did before she could see.
@@ -107,7 +116,24 @@ def is_refusal(text: str) -> bool:
 
 
 def is_forget_request(text: str) -> bool:
-    return _has(_clean(text), ("forget me", "forget my face", "forget who i am", "delete my face"))
+    return _has(_clean(text), ("forget me", "forget my face", "forget who i am", "delete my face",
+                               "forget everything about me", "forget what you know about me",
+                               "forget everything you know about me", "delete what you know about me"))
+
+
+def is_what_do_you_know(text: str) -> bool:
+    return _has(_clean(text), ("what do you know about me", "what do you remember about me",
+                               "what have you learned about me", "tell me what you know about me"))
+
+
+def describe(name: str, ctx: dict) -> str:
+    """What Piper says to "what do you know about me?" - from piper-mind's portrait / facts."""
+    if ctx.get("portrait"):
+        return ctx["portrait"]
+    facts = ctx.get("facts") or []
+    if facts:
+        return "A little so far: " + (f"{facts[0]}, and {facts[1]}" if len(facts) > 1 else facts[0]) + "."
+    return f"Not much yet, {name}. We're still getting to know each other."
 
 
 def is_who_am_i(text: str) -> bool:
@@ -127,8 +153,11 @@ class MeetPerson:
     MAX_TRIES = 3               # misheard names before she asks for a spelling
     VERDICT_WAIT_S = 3.0
 
-    def __init__(self, ctx: Context, welcome_back_s: float = 600, required: bool = True):
+    def __init__(self, ctx: Context, welcome_back_s: float = 600, required: bool = True,
+                 people=None, get_to_know=None):
         self.ctx = ctx
+        self.people = people             # piper_brain.people_client.PeopleClient (or None)
+        self.gtk = get_to_know           # piper_skills.get_to_know.GetToKnow (or None)
         self.welcome_back_s = welcome_back_s
         self.required = required
         self.dismissed: set = set()      # tracks that said goodbye (or asked to be forgotten)
@@ -158,6 +187,14 @@ class MeetPerson:
             if away is not None and away < self.welcome_back_s:
                 return None                                 # looked away / stepped out briefly
             self.ctx.log("PERSON", f"Welcome back {who}", f"track {track}")
+            q = self.gtk.due(who) if self.gtk else None
+            if q:                                           # back after a while: her one question
+                self.ctx.say(random.choice([f"Welcome back, {who}!", f"Hi {who}, good to see you again!"]), "warm")
+                res = self.gtk.ask(who, q)
+                if res and res.get("goodbye"):
+                    self.dismissed.add(track)
+                    return None
+                return who
             self.ctx.say(random.choice([
                 f"Welcome back, {who}! How can I help you today?",
                 f"Hi {who}, welcome back. What can I do for you?",
@@ -193,15 +230,21 @@ class MeetPerson:
         return False, self._finish(track, self.meet(track, first=text))
 
     def handle_command(self, text: str, name: str | None) -> bool:
-        """Face-related requests from someone she knows: "forget me", "who am I?"."""
+        """Requests about themselves from someone she knows: "forget me", "who am I?",
+        "what do you know about me?"."""
+        if name and self.people is not None and is_what_do_you_know(text):
+            self.ctx.say(describe(name, self.people.context(name)), "warm")
+            return True
         if not self.active() or not name:
             return False
         if is_forget_request(text):
             ok = self.ctx.vision.forget(name)
-            self.ctx.log("PERSON", f"Forget {name}", "done" if ok else "failed")
+            knew = self.people.forget(name) if self.people is not None else False
+            self.ctx.log("PERSON", f"Forget {name}", f"face {'done' if ok else 'failed'}, knowledge {'done' if knew else '-'}")
             if ok:
                 self.dismissed.add(self.ctx.vision.who().get("track"))
-                self.ctx.say(f"Okay, {name}. I've forgotten your face. Goodbye!", "neutral")
+                self.ctx.say(f"Okay, {name}. I've forgotten your face and what I knew about you. Goodbye!"
+                             if knew else f"Okay, {name}. I've forgotten your face. Goodbye!", "neutral")
             else:
                 self.ctx.say("Sorry, something went wrong and I couldn't do that.", "concerned")
             return True
@@ -300,7 +343,12 @@ class MeetPerson:
             if result.get("t") == "ENROLLED":
                 ensure_profile(name)
                 self.ctx.log("PERSON", f"Met {name}", f"{result.get('looks')} looks stored")
-                say(f"Got it. I'll remember you, {name}. How can I help you today?", "warm")
+                q = self.gtk.due(name) if self.gtk else None
+                if q:                                       # a first meeting: her first question
+                    say(f"Got it. I'll remember you, {name}.", "warm")
+                    self.gtk.ask(name, q)
+                else:
+                    say(f"Got it. I'll remember you, {name}. How can I help you today?", "warm")
                 return MET
             reason = result.get("reason")
             self.ctx.log("PERSON", f"Enrolling {name} failed", reason)

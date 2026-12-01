@@ -2,7 +2,9 @@
 Piper's research RHYTHM - research with no end, but in a structure: explore, pause, consolidate,
 report. Local time; the defaults (config research.rhythm) - research runs only 02:00-08:00 now:
 
-    05:00-07:00   CONSOLIDATE  no new reading: reflect on every topic researched since yesterday,
+    05:00-07:00   CONSOLIDATE  first the people digest (yesterday's conversations -> what she knows
+                               about the people she talked to; people.digest_minutes at most), then
+                               no new reading: reflect on every topic researched since yesterday,
                                a synthesis pass over every topic with enough material, prune stale
                                questions, review insights; on the weekly day, the TOPIC DECISIONS
                                (retire, rest, wake, spawn a sub-topic, propose a new topic). Time
@@ -15,8 +17,11 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-24
+Version 1.2.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.2.1  2026-12-01  The people digest also learns what the owner tells Piper about herself (people.owner).
+    1.2.0  2026-12-01  Consolidation starts with the PEOPLE DIGEST (people_digest.py): the day's conversations
+                       become facts about the people Piper knows, and their portraits are rewritten.
     1.1.0  2026-11-24  Docs: the default pause is now 08:00-02:00 daily (research 02:00-08:00).
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -155,6 +160,7 @@ class Curator:
         def time_left():
             return not should_stop() and time.monotonic() < deadline
 
+        out["people"] = self.digest_people(deadline)         # 0. the people she talked to (first: most valuable)
         recent = {row[0] for row in mem.db.execute("SELECT DISTINCT topic_id FROM episodes WHERE started_at >= ?", (since,))}
         for t in topics:                                     # 1. reflect on what was researched
             if not time_left():
@@ -201,6 +207,25 @@ class Curator:
         mem.log("consolidated", **{k: v for k, v in out.items() if k != "decisions"},
                 decisions=len(out["decisions"]), weekly=weekly)
         return out
+
+    def digest_people(self, deadline: float) -> dict:
+        """The people digest, with at most people.digest_minutes of the consolidation."""
+        from piper_brain.config import CONFIG
+        from piper_memory.people import People
+        from piper_research.people_digest import PeopleDigest
+        cfg = CONFIG.get("people", {})
+        if not cfg.get("enabled", True):
+            return {}
+        stop_by = min(deadline, time.monotonic() + 60 * float(cfg.get("digest_minutes", 30)))
+        try:
+            res = PeopleDigest(People(self.mem.db, self.mem.embedder, self.mem.lock), self.r.llm,
+                               owner=str(cfg.get("owner") or "")).run(stop_by)
+        except Exception as e:                               # never let it stop the rest of consolidation
+            self.mem.log("research_error", error=f"people digest: {type(e).__name__}: {e}"[:200])
+            return {"errors": 1}
+        if res.get("conversations") or res.get("errors"):
+            self.mem.log("people_digested", **res)
+        return res
 
     # ---- weekly topic decisions -------------------------------------------------------------------
     def _decide(self, decisions: list, action: str, topic: str, reason: str, **extra):

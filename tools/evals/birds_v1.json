@@ -1,0 +1,473 @@
+{
+  "name": "birds_v1",
+  "topic_id": 7,
+  "topic": "How migrating birds navigate",
+  "version": "1.0.0",
+  "created": "2026-12-01",
+  "db_snapshot": "piper-mind piper_memory.db, last event 2026-12-01T12:49Z",
+  "groups": {
+    "A": "textbook - Wikipedia-sourced findings; the base model should already know these (control)",
+    "B": "specific research - OpenAlex/arXiv findings; real knowledge gap",
+    "C": "Piper's own synthesis - her position, supported insights and remarks"
+  },
+  "items": [
+    {
+      "id": "A1",
+      "group": "A",
+      "question": "What compass systems do migrating birds use to find direction?",
+      "reference": "Three: a sun compass by day, a star (stellar) compass at night centred on the sky around Polaris, and a magnetic compass. They switch between and combine them depending on time and conditions.",
+      "sources": [
+        "F65",
+        "F209",
+        "F210",
+        "F2135",
+        "F280"
+      ],
+      "notes": [
+        "[F65] Migrating birds use a sun compass for navigation during the day.",
+        "[F209] Birds use an internal clock to compensate for the changing position of the sun during the day.",
+        "[F210] Birds use a stellar compass at night, which depends on the position of constellations surrounding Polaris.",
+        "[F2135] The stellar compass depends on the position of constellations surrounding Polaris.",
+        "[F280] Birds switch between different navigation tools based on time of day and environmental conditions."
+      ]
+    },
+    {
+      "id": "A2",
+      "group": "A",
+      "question": "How does a bird's sun compass cope with the sun moving across the sky, and what experiment shows this?",
+      "reference": "An internal (circadian) clock compensates for the sun's changing azimuth through the day. Clock-shifted homing pigeons released on a sunny day orient in the wrong direction.",
+      "sources": [
+        "F209",
+        "F2322",
+        "F4441"
+      ],
+      "notes": [
+        "[F209] Birds use an internal clock to compensate for the changing position of the sun during the day.",
+        "[F2322] Animals use their internal clock to compensate for the apparent movement of the sun for compass orientation.",
+        "[F4441] Time-shifted homing pigeons could not orient correctly on a clear sunny day."
+      ]
+    },
+    {
+      "id": "A3",
+      "group": "A",
+      "question": "Is the avian magnetic compass a polarity compass or an inclination compass, and what follows from that?",
+      "reference": "An inclination compass: it reads the angle of the field lines, not their polarity. So birds cannot detect a 180-degree reversal of the field, and the compass gives ambiguous (bimodal) information at the magnetic equator.",
+      "sources": [
+        "F7680",
+        "F7681",
+        "F5265",
+        "F8086"
+      ],
+      "notes": [
+        "[F7680] Magnetic compass in birds is inclination compass",
+        "[F7681] Magnetic compass gives bimodal information at magnetic equator",
+        "[F5265] Birds cannot detect 180 degree magnetic field reversal, supporting radical-pair mechanism over iron-based.",
+        "[F8086] Robins cannot detect magnetic field reversal"
+      ]
+    },
+    {
+      "id": "A4",
+      "group": "A",
+      "question": "Which protein is thought to be the light-dependent magnetoreceptor in birds, and where is it?",
+      "reference": "Cryptochrome, a flavoprotein in the retina (eyes). Its FAD cofactor absorbs blue light and forms a radical pair.",
+      "sources": [
+        "F803",
+        "F1213",
+        "F1607"
+      ],
+      "notes": [
+        "[F803] Migratory birds use a cryptochrome protein in the eye to perceive magnetic fields.",
+        "[F1213] Cryptochrome is a flavoprotein found in the eyes of European robins and other animal species.",
+        "[F1607] Cryptochrome contains a flavin adenine dinucleotide (FAD) that absorbs blue light, forming a radical pair."
+      ]
+    },
+    {
+      "id": "A5",
+      "group": "A",
+      "question": "Are bird migration routes innate or learned?",
+      "reference": "Both. In many small species such as passerines the route is genetically programmed and young birds fly it innately (e.g. Eurasian blackcap first-year migrants, alterable by selective breeding); experience and learning refine routes, more so in other species.",
+      "sources": [
+        "F901",
+        "F903",
+        "F905",
+        "F279"
+      ],
+      "notes": [
+        "[F901] In most small species, such as passerines, the route is genetically programmed, and young birds navigate innately to their wintering area.",
+        "[F903] In short-lived species that migrate alone, such as the Eurasian blackcap, first-year migrants follow a genetically determined route that is alterable with selective breeding.",
+        "[F905] The specific routes may be genetically programmed or learned to varying degrees.",
+        "[F279] Birds use a combination of innate programming and learned experience for migration routes."
+      ]
+    },
+    {
+      "id": "A6",
+      "group": "A",
+      "question": "What did planetarium experiments with night-migrating songbirds show?",
+      "reference": "Birds oriented by the star pattern of the night sky; when the projected sky was rotated they kept orienting relative to it. Indigo buntings use the northern sky around the celestial pole, not individual stars.",
+      "sources": [
+        "F7478",
+        "F5609",
+        "F5610"
+      ],
+      "notes": [
+        "[F7478] Warblers orient towards south when shown night sky in planetarium, and maintain orientation when sky rotated.",
+        "[F5609] Indigo buntings use northern sky for navigation in fall and spring",
+        "[F5610] Indigo buntings do not rely on individual stars for navigation"
+      ]
+    },
+    {
+      "id": "A7",
+      "group": "A",
+      "question": "What is the olfactory navigation hypothesis for homing pigeons, and what counts against it?",
+      "reference": "Pigeons use odours as a map. Against it: anosmic pigeons released from familiar sites are essentially unaffected, and meteorologists deny that the odour gradients it needs exist.",
+      "sources": [
+        "F1567",
+        "F1568",
+        "F3650"
+      ],
+      "notes": [
+        "[F1567] Meteorologists deny that odour gradients, as required by this hypothesis, exist in nature.",
+        "[F1568] A consistent feature of the olfaction experiments is that anosmic pigeons that are released from familiar sites are essentially unaffected.",
+        "[F3650] Anosmic pigeons displayed the same degree of error in orientation as had previously been observed."
+      ]
+    },
+    {
+      "id": "A8",
+      "group": "A",
+      "question": "Why can the Earth's magnetic field serve as a map and not only a compass?",
+      "reference": "Its strength (intensity) and direction (inclination) vary across the Earth's surface, so they can indicate position, for example latitude.",
+      "sources": [
+        "F1566",
+        "F2073",
+        "F17383"
+      ],
+      "notes": [
+        "[F1566] The Earth's magnetic field is a potential map cue as the field varies in both strength and direction over the Earth's surface.",
+        "[F2073] Birds use the Earth's magnetic field to determine their latitude.",
+        "[F17383] Magnetite-based mechanism records magnetic intensity for positional information"
+      ]
+    },
+    {
+      "id": "A9",
+      "group": "A",
+      "question": "How do weak radio-frequency fields affect migratory birds' orientation, and what restored it in robin experiments?",
+      "reference": "Weak RF (MHz-range) fields disrupt the magnetic compass. Robins in huts shielded with earthed aluminium oriented correctly again.",
+      "sources": [
+        "F860",
+        "F7926",
+        "F9118"
+      ],
+      "notes": [
+        "[F860] A weak radio-frequency electromagnetic field interferes with birds' orientation.",
+        "[F7926] Migratory birds' magnetic sense is sensitive to radio-frequency interference",
+        "[F9118] Robins orient correctly when huts are earthed with aluminium sheeting"
+      ]
+    },
+    {
+      "id": "A10",
+      "group": "A",
+      "question": "What are cuticulosomes and are they magnetoreceptors?",
+      "reference": "Iron-rich structures in hair cells of the pigeon inner ear. They were proposed as magnetoreceptors but lack the magnetic susceptibility to act as torque-based receptors; their function is unknown.",
+      "sources": [
+        "F4689",
+        "F4690",
+        "F5339"
+      ],
+      "notes": [
+        "[F4689] Cuticulosome found in pigeon inner ear",
+        "[F4690] Cuticulosome function unknown",
+        "[F5339] Cuticulosomes are iron-rich structures in bird inner ears that were proposed to detect magnetic fields but lack sufficient magnetic susceptibility for torque-based magnetoreception."
+      ]
+    },
+    {
+      "id": "B1",
+      "group": "B",
+      "question": "In the European robin, which cryptochrome 4 variant is the candidate magnetoreceptor, and why is the other ruled out?",
+      "reference": "Cry4a. Cry4b does not bind FAD in vitro, is undetectable as a protein in retina, cerebellum and liver, and its mRNA is about 10 times less abundant than Cry4a's in the retina.",
+      "sources": [
+        "F14498",
+        "F14499",
+        "F14500",
+        "F14501",
+        "F26156"
+      ],
+      "notes": [
+        "[F14498] Er Cry4b does not bind FAD in vitro",
+        "[F14499] Er Cry4b is undetectable in robin retina, cerebellum, and liver",
+        "[F14500] Er Cry4b mRNA abundance is 10 times lower than ErCRY4a in the retina",
+        "[F14501] Er Cry4a generates magnetically sensitive radical pairs through FAD",
+        "[F26156] ErCry4b does not bind FAD in vitro and is probably not expressed as a functional protein in European robins."
+      ]
+    },
+    {
+      "id": "B2",
+      "group": "B",
+      "question": "Where in the robin retina is Cry4a found, and what does it associate with?",
+      "reference": "In the outer segments of double-cone photoreceptors; it associates with lipid bilayers (membranes).",
+      "sources": [
+        "F23084",
+        "F23087",
+        "I818"
+      ],
+      "notes": [
+        "[F23084] ErCry4a is located in outer segments of double-cone photoreceptor cells",
+        "[F23087] ErCry4a is sensitive to external magnetic fields via radical-pair mechanism",
+        "[I818, supported 0.55] European robins' magnetic sensitivity relies on Cryptochrome-4a (not Cry4b), which associates with lipid bilayers and supports the radical pair mechanism."
+      ]
+    },
+    {
+      "id": "B3",
+      "group": "B",
+      "question": "How many radical-pair states does robin Cry4a form, and which is the more magnetically sensitive?",
+      "reference": "Four, formed sequentially along its tryptophan tetrad; the third radical pair is more magnetically sensitive than the fourth.",
+      "sources": [
+        "F7956",
+        "F7957",
+        "F11804",
+        "F2655"
+      ],
+      "notes": [
+        "[F7956] Cry4a from European robin has four radical pair states",
+        "[F7957] Third radical pair in robin Cry4a is more magnetically sensitive than fourth",
+        "[F11804] Cry4a forms four radical pair states sequentially",
+        "[F2655] Cryptochrome contains a tryptophan tetrad instead of a triad."
+      ]
+    },
+    {
+      "id": "B4",
+      "group": "B",
+      "question": "What does blue light do structurally to robin Cry4a?",
+      "reference": "It promotes dimerization through disulfide-linked dimers; cysteines C317 and C412 are the most likely ones involved. Dimerization appears important for function.",
+      "sources": [
+        "F10132",
+        "F10194",
+        "F10288",
+        "F14676"
+      ],
+      "notes": [
+        "[F10132] Dimerization of European Robin Cryptochrome 4a is important for its function.",
+        "[F10194] Disulfide-linked dimers of Cry4a are formed in response to blue light.",
+        "[F10288] Dimerization of cryptochrome is promoted by blue light",
+        "[F14676] C317 and C412 are the most likely cysteines involved in disulfide bonds of robin Cry4a."
+      ]
+    },
+    {
+      "id": "B5",
+      "group": "B",
+      "question": "Where is cryptochrome 1a located in the bird retina, and why is its role as the compass receptor disputed?",
+      "reference": "In the outer segments of UV cones, together with the UV/violet opsin (SWS1); it was proposed as the most likely compass receptor. But robin CRY1 does not bind FAD and looks like a circadian regulator, and as a type II cryptochrome it may not be photosensitive at all.",
+      "sources": [
+        "F14502",
+        "F18738",
+        "F18739",
+        "F21036",
+        "F25023",
+        "F25024"
+      ],
+      "notes": [
+        "[F14502] Cryptochrome 1a is located in outer segments of ultraviolet cones",
+        "[F18738] CRY1 is a type II cryptochrome that may not be inherently photosensitive.",
+        "[F18739] CRY1 colocalised with UV/V opsin (SWS1) in the outer segments of UV cones.",
+        "[F21036] Cry1a is the most likely receptor molecule for magnetic compass information",
+        "[F25023] European robin CRY1 does not bind FAD",
+        "[F25024] European robin CRY1 functions as a circadian regulator, not magnetoreceptor"
+      ]
+    },
+    {
+      "id": "B6",
+      "group": "B",
+      "question": "What radical-pair lifetime was measured for garden warbler cryptochrome 1a?",
+      "reference": "Millisecond lifetimes, after excitation with blue light.",
+      "sources": [
+        "F9627"
+      ],
+      "notes": [
+        "[F9627] Cryptochrome 1a from garden warblers forms radical pairs with millisecond lifetimes when excited by blue light."
+      ]
+    },
+    {
+      "id": "B7",
+      "group": "B",
+      "question": "How long are quantum coherence and entanglement thought to be sustained in the avian compass?",
+      "reference": "At least tens of microseconds, longer than expected in a warm, wet biological environment.",
+      "sources": [
+        "F22560",
+        "F22561"
+      ],
+      "notes": [
+        "[F22560] Quantum superposition and entanglement are sustained in avian compass for at least tens of microseconds",
+        "[F22561] In avian compass, quantum coherence lasts longer than expected in warm and wet environments"
+      ]
+    },
+    {
+      "id": "B8",
+      "group": "B",
+      "question": "What did magnetic-pulse experiments on migratory birds show about magnetite?",
+      "reference": "A strong pulse (which remagnetizes magnetite) shifted birds' orientation, e.g. to easterly headings or an east-west axial preference, while the magnetic compass itself stayed intact - pointing to magnetite giving map (intensity) information, not compass direction.",
+      "sources": [
+        "F13622",
+        "F15066",
+        "F10558",
+        "F22939"
+      ],
+      "notes": [
+        "[F13622] The pulse treatment caused birds to show an axial preference for the east-west axis.",
+        "[F15066] In local geomagnetic field, birds preferred easterly headings after magnetic pulse.",
+        "[F10558] Magnetite-based receptors are affected by magnetic pulses but leave the magnetic compass mechanism intact.",
+        "[F22939] Magnetites provide magnetic intensity for a navigational map, not direction."
+      ]
+    },
+    {
+      "id": "B9",
+      "group": "B",
+      "question": "What iron-containing structures were reported in the pigeon upper beak, and how solid is that evidence?",
+      "reference": "Superparamagnetic magnetite (and maghemite) clusters in dendrites/nerve terminals of the upper beak, associated with the trigeminal nerve. The findings have not been independently replicated.",
+      "sources": [
+        "F24743",
+        "F10559",
+        "F12555",
+        "F10332"
+      ],
+      "notes": [
+        "[F24743] Magnetite clusters in beak nerve terminals are superparamagnetic.",
+        "[F10559] Magnetite and maghemite in subcellular compartments of upper beak sensory dendrites form a magnetoreceptor system for magnetic map navigation.",
+        "[F12555] Magnetite in birds' upper beak is associated with trigeminal nerve",
+        "[F10332] Magnetite-based magnetoreceptors in birds have not been independently replicated."
+      ]
+    },
+    {
+      "id": "B10",
+      "group": "B",
+      "question": "Which cryptochrome radical pair is thought to be more magnetically sensitive, FAD-tryptophan or FAD with an unidentified radical Z, and why?",
+      "reference": "The [FAD- Z] pair is more sensitive than [FAD- TrpH+], and flavin-Z pairs are less affected by spin relaxation.",
+      "sources": [
+        "F10245",
+        "F9536"
+      ],
+      "notes": [
+        "[F10245] The radical pair [FAD•- Z•] is more sensitive to magnetic fields than [FAD•- TrpH•+]",
+        "[F9536] Flavin-Z˙ radical pairs are less affected by spin relaxation than flavin-tryptophan pairs in AtCry1."
+      ]
+    },
+    {
+      "id": "C1",
+      "group": "C",
+      "question": "Overall, what is the best current explanation of how migrating birds sense the magnetic field?",
+      "reference": "No single mechanism. Two separate systems: cryptochrome radical pairs in the eyes give direction (compass), and magnetite in the beak gives intensity for map-like positioning. They work together, but how they are integrated is unclear.",
+      "sources": [
+        "R:position",
+        "F19068",
+        "F21468"
+      ],
+      "notes": [
+        "[Piper's position] No single theory dominates. Evidence strongly supports two separate systems: cryptochromes in the eyes for direction (using light-dependent radical pairs and quantum effects), and magnetite in the beak for intensity-based map information. Both systems work together, but how they integrate remains unclear. The quantum coherence findings are robust but don’t yet explain the full navigation process.",
+        "[F19068] Birds use two kinds of geomagnetic information for navigation: direction via radical pair processes in eyes with cryptochrome, and intensity via magnetite receptors in beak.",
+        "[F21468] Magnetite-based receptors and cryptochromes work together for navigation, but are separate systems."
+      ]
+    },
+    {
+      "id": "C2",
+      "group": "C",
+      "question": "Why have researchers repeatedly failed to find functional magnetoreceptors in birds' beaks?",
+      "reference": "Because the magnetite-containing cells in the pigeon beak turned out to be macrophages (immune cells), not neurons.",
+      "sources": [
+        "I313",
+        "F5340"
+      ],
+      "notes": [
+        "[I313, supported 0.85] The identification of magnetite in macrophages (not neurons) in birds' beaks explains the repeated failure to detect functional magnetoreceptors, resolving the dispute.",
+        "[F5340] Magnetite-containing cells in pigeon upper beak were later identified as immune system macrophages, not neurons."
+      ]
+    },
+    {
+      "id": "C3",
+      "group": "C",
+      "question": "If the beak's iron-containing cells are not receptors, why does beak trimming or cutting the trigeminal nerve impair the magnetic sense?",
+      "reference": "The damage severs the trigeminal nerve pathway that carries the magnetic signal; it is not removing the sensors themselves.",
+      "sources": [
+        "I90",
+        "F5341",
+        "F4688"
+      ],
+      "notes": [
+        "[I90, supported 0.4] Beak trimming disrupts magnetic sense by severing the trigeminal nerve pathway, not by removing magnetic sensors, as iron structures in beak are non-neuronal (macrophages) and non-functional for orientation.",
+        "[F5341] Magnetic field detection in pigeons is impaired by trigeminal nerve sectioning and lidocaine application to olfactory mucosa.",
+        "[F4688] Beak trimming causes loss of magnetic sense"
+      ]
+    },
+    {
+      "id": "C4",
+      "group": "C",
+      "question": "Why does the avian magnetic compass need light?",
+      "reference": "Because the compass sensor is a cryptochrome in light-sensitive cones (Cry1a in short-wavelength UV cones): the radical pair forms only when light excites it. Without light birds fail to orient magnetically.",
+      "sources": [
+        "I808",
+        "I97",
+        "F12418"
+      ],
+      "notes": [
+        "[I808, supported 0.55] Cry1a's localization in UV cones (sensitive to required short-wavelength light) explains the light-dependence of avian magnetic navigation.",
+        "[I97, supported 0.5] Birds require light for magnetic compass function, explaining failure to orient in no-star environment (darkness) despite magnetic field presence.",
+        "[F12418] Cryptochrome is a photopigment that requires short-wavelength light for magnetic compass orientation in birds."
+      ]
+    },
+    {
+      "id": "C5",
+      "group": "C",
+      "question": "Why is the radio-frequency disruption of bird orientation important evidence?",
+      "reference": "It is a direct signature of the radical-pair mechanism mediated by retinal cryptochromes; an iron-based receptor would not be disrupted this way. Shielding with earthed aluminium restores orientation.",
+      "sources": [
+        "I289",
+        "I496"
+      ],
+      "notes": [
+        "[I289, supported 0.6] The radio-frequency interference effect on avian magnetoreception (F8768) is a direct signature of the radical-pair mechanism (F5265), mediated by cryptochromes (F5599, F8579) in the retina.",
+        "[I496, supported 0.4] Robins' quantum magnetic sense requires shielding from radio-frequency interference; earthing aluminium shielding blocks interference, restoring orientation as seen in wooden hut failures and earthed hut successes."
+      ]
+    },
+    {
+      "id": "C6",
+      "group": "C",
+      "question": "Which cryptochrome is the primary compass sensor, Cry4a or Cry1a?",
+      "reference": "Unresolved. The robin evidence favours Cry4a (it binds FAD, forms magnetically sensitive radical pairs, associates with membranes), while Cry1a in UV cones was the earlier candidate; which one is primary is still an open question.",
+      "sources": [
+        "R:unsure",
+        "I818",
+        "I808"
+      ],
+      "notes": [
+        "[Piper's unsure] Which cryptochrome protein (Cry4a or Cry1a) is the primary compass sensor? How exactly do the magnetite and cryptochrome systems coordinate in the brain?",
+        "[I818, supported 0.55] European robins' magnetic sensitivity relies on Cryptochrome-4a (not Cry4b), which associates with lipid bilayers and supports the radical pair mechanism.",
+        "[I808, supported 0.55] Cry1a's localization in UV cones (sensitive to required short-wavelength light) explains the light-dependence of avian magnetic navigation."
+      ]
+    },
+    {
+      "id": "C7",
+      "group": "C",
+      "question": "What is the biggest open question about bird magnetic navigation?",
+      "reference": "How the brain integrates the magnetite-based intensity map with the cryptochrome-based compass direction into one navigation system.",
+      "sources": [
+        "R:mastery_gap",
+        "R:unsure"
+      ],
+      "notes": [
+        "[Piper's mastery_gap] We don’t yet understand how the brain integrates the magnetite-based intensity map with the cryptochrome-based compass direction into a unified navigational system.",
+        "[Piper's unsure] Which cryptochrome protein (Cry4a or Cry1a) is the primary compass sensor? How exactly do the magnetite and cryptochrome systems coordinate in the brain?"
+      ]
+    },
+    {
+      "id": "C8",
+      "group": "C",
+      "question": "What is most surprising about the quantum compass in birds?",
+      "reference": "That a delicate quantum state (coherence/entanglement of a radical pair) is maintained for tens of microseconds in a warm, wet retina.",
+      "sources": [
+        "R:learned",
+        "F22560"
+      ],
+      "notes": [
+        "[Piper's learned] Birds use quantum physics in their eyes to sense Earth’s magnetic field—maintaining delicate quantum states for tens of microseconds in warm, wet biological environments. That’s wild for something as messy as a bird’s retina!",
+        "[F22560] Quantum superposition and entanglement are sustained in avian compass for at least tens of microseconds"
+      ]
+    }
+  ]
+}

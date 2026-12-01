@@ -158,6 +158,7 @@ pre.htext { white-space: pre-wrap; font-size: 12px; color: var(--muted); margin:
     <button data-view="reports">Reports</button>
     <button data-view="insights">Insights</button>
     <button data-view="topics">Topics</button>
+    <button data-view="people">People</button>
     <button data-view="findings">Findings</button>
     <button data-view="sessions">Sessions</button>
     <button data-view="notable">Notable</button>
@@ -254,6 +255,14 @@ pre.htext { white-space: pre-wrap; font-size: 12px; color: var(--muted); margin:
       <div class="panel" id="gside"><div class="muted">Click a concept to see what Piper has linked it to, and the findings behind each link. Drag to pan, scroll to zoom.</div></div>
     </div>
   </section>
+  <section class="view" id="people">
+    <div class="panel"><h2>People Piper knows</h2>
+      <p class="muted" style="margin:0 0 8px">Learned from her own conversations, overnight. Everything she keeps about
+        anyone is here; delete anything, or forget a person entirely.</p>
+      <div id="peList"></div></div>
+    <div id="peSelf"></div>
+    <div id="peDetail"></div>
+  </section>
   <section class="view" id="health">
     <div class="panel"><h2>Live</h2><div id="hLive"></div></div>
     <div class="panel"><h2>Reports</h2>
@@ -291,6 +300,7 @@ function show(v) {
   if (v === "notable") loadNotable();
   if (v === "graph") loadGraph();
   if (v === "health") loadHealth();
+  if (v === "people") loadPeople();
 }
 
 // ---- header + now -------------------------------------------------------------------------------
@@ -848,6 +858,76 @@ setInterval(() => { if (view === "health") loadHealth(); }, 15000);
 loadStatus(); loadEvents();
 setInterval(loadStatus, 10000);
 setInterval(() => { if (view === "now") loadEvents(); }, 5000);
+
+// ---- people -------------------------------------------------------------------------------------
+const CAT = {hobbies: "hobby", interests: "interest", work_and_projects: "project", plans: "plan", age: "age",
+             likes: "likes", how_to_talk: "how to talk", asks_about: "asks about"};
+let pePerson = null;
+const SCAT = {place: "place", origin: "origin", name: "name", history: "history", makers: "makers", hopes: "hopes"};
+async function loadSelf() {
+  let me;
+  try { me = await get("/api/self"); } catch (e) { $("#peSelf").innerHTML = ""; return; }
+  const cur = me.facts.filter(f => !f.superseded_by);
+  $("#peSelf").innerHTML = `<div class="panel"><h2>Piper herself</h2>
+    <p class="muted" style="margin:0 0 8px">What ${esc(me.owner || "her owner")} has told her about herself - one question a day at most,
+      alternating with questions about him. Her body, models, schedule and research brief are read live, not stored.</p>
+    ${cur.length ? `<table><tbody>${cur.map(f => `<tr><td>${esc(f.text)}</td><td><span class="chip">${esc(SCAT[f.category] || f.category)}</span></td>
+      <td>${when(f.confirmed_at)}</td><td><a href="#" data-delself="${f.id}">delete</a></td></tr>`).join("")}</tbody></table>`
+      : `<span class="muted">Nothing yet.</span>`}
+    <h2 style="margin-top:14px">Her questions about herself</h2>
+    <table><tbody>${me.questions.map(q => `<tr><td>${esc(q.text)}</td><td><span class="chip">${esc(q.status)}</span></td>
+      <td>${esc(q.answer || "")}</td><td>${q.status === "open" ? `<a href="#" data-retself="${q.id}">don't ask</a>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  document.querySelectorAll("a[data-delself]").forEach(a => a.onclick = async ev => { ev.preventDefault();
+    await post(`/api/self/facts/${a.dataset.delself}/delete`); loadSelf(); });
+  document.querySelectorAll("a[data-retself]").forEach(a => a.onclick = async ev => { ev.preventDefault();
+    await post(`/api/self/questions/${a.dataset.retself}/retire`); loadSelf(); });
+}
+async function loadPeople() {
+  loadSelf();
+  let list = [];
+  try { list = await get("/api/people"); } catch (e) { $("#peList").innerHTML = `<span class="muted">${esc(e.message)}</span>`; return; }
+  $("#peList").innerHTML = list.length ? `<table><thead><tr><th>Name</th><th>Last seen</th><th class="n">Visits</th>
+    <th class="n">Facts</th><th class="n">Questions answered</th><th>Portrait</th></tr></thead><tbody>` + list.map(p =>
+    `<tr><td><a href="#" data-person="${esc(p.name)}">${esc(p.name)}</a></td><td>${when(p.last_seen)}</td>
+     <td class="n">${p.visits}</td><td class="n">${p.facts}</td><td class="n">${p.answered} / ${p.asked}</td>
+     <td class="muted">${esc(p.portrait || "–")}</td></tr>`).join("") + `</tbody></table>`
+    : `<span class="muted">Nobody yet - she starts learning once conversations reach piper-mind.</span>`;
+  document.querySelectorAll("a[data-person]").forEach(a => a.onclick = ev => { ev.preventDefault(); loadPerson(a.dataset.person); });
+  if (pePerson) loadPerson(pePerson);
+}
+async function loadPerson(name) {
+  pePerson = name;
+  let p;
+  try { p = await get("/api/people/" + encodeURIComponent(name)); } catch (e) { $("#peDetail").innerHTML = ""; return; }
+  if (p.error) { $("#peDetail").innerHTML = ""; pePerson = null; return; }
+  const cur = p.facts.filter(f => !f.superseded_by), old = p.facts.filter(f => f.superseded_by);
+  const fact = f => `<tr><td>${esc(f.text)}</td><td><span class="chip">${esc(CAT[f.category] || f.category)}</span></td>
+    <td>${f.kind === "stated" ? "they said" : "seen " + f.times + "×"}</td><td>${when(f.confirmed_at)}</td>
+    <td><a href="#" data-delfact="${f.id}">delete</a></td></tr>`;
+  $("#peDetail").innerHTML = `<div class="panel"><h2>${esc(p.name)}</h2>
+    <p>${esc(p.portrait || "No portrait yet.")}</p>
+    <p class="muted">First met ${when(p.first_met)} · ${p.visits} visits · last seen ${when(p.last_seen)}</p>
+    <h2 style="margin-top:14px">What she knows</h2>
+    ${cur.length ? `<table><tbody>${cur.map(fact).join("")}</tbody></table>` : `<span class="muted">Nothing yet.</span>`}
+    ${old.length ? `<details style="margin-top:8px"><summary class="muted">${old.length} out of date</summary>
+      <table><tbody>${old.map(fact).join("")}</tbody></table></details>` : ""}
+    <h2 style="margin-top:14px">Her questions</h2>
+    <table><tbody>${p.questions.map(q => `<tr><td>${esc(q.text)}</td><td><span class="chip">${esc(q.status)}</span></td>
+      <td>${esc(q.answer || "")}</td><td>${q.status === "open" ? `<a href="#" data-retire="${q.id}">don't ask</a>` : ""}</td></tr>`).join("")}</tbody></table>
+    <h2 style="margin-top:14px">Recent conversations</h2>
+    ${p.conversations.map(c => `<details><summary>${new Date(c.started_at).toLocaleString()} · ${c.turns.length} lines
+      ${c.digested_at ? "" : '<span class="chip">not digested yet</span>'}</summary>
+      <div style="margin:6px 0 10px">${c.turns.map(t => `<div><b>${esc(t.who)}:</b> ${esc(t.text)}</div>`).join("")}</div></details>`).join("")
+      || '<span class="muted">None.</span>'}
+    <p style="margin-top:14px"><button id="peForget">Forget ${esc(p.name)} entirely</button></p></div>`;
+  document.querySelectorAll("a[data-delfact]").forEach(a => a.onclick = async ev => { ev.preventDefault();
+    await post(`/api/people/facts/${a.dataset.delfact}/delete`); loadPerson(name); });
+  document.querySelectorAll("a[data-retire]").forEach(a => a.onclick = async ev => { ev.preventDefault();
+    await post(`/api/people/questions/${a.dataset.retire}/retire`); loadPerson(name); });
+  $("#peForget").onclick = async () => {
+    if (!confirm(`Forget everything Piper knows about ${p.name}? This can't be undone. (Their face prints stay - "Piper, forget me" removes those.)`)) return;
+    await post(`/api/people/${encodeURIComponent(p.name)}/forget`); pePerson = null; $("#peDetail").innerHTML = ""; loadPeople(); };
+}
 </script>
 </body>
 </html>

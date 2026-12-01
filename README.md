@@ -12,6 +12,70 @@ prototype and the final 5" face screen is on order.
 
 Piper's research side - curiosity, choosing what to study and checking whether studying worked - continues in **[curious-george](https://github.com/stvenmobile/curious-george)**, which will later connect to this runtime (section 9).
 
+## Architecture at a glance
+
+Piper runs on three machines. The **Orin NX** is her body and conversation; **piper-mind** (a VM) is
+where she researches, remembers and digests what people tell her; **QUANTUM** (the main PC) serves the
+language models to both. The model is her reasoning engine and voice - stateless and swappable; what
+makes her *Piper* is the state kept on piper-mind and the code that decides what goes into each call.
+
+```mermaid
+flowchart TB
+    people(["People<br/>speech and faces"])
+    web(["Web sources<br/>Wikipedia, SEP, OpenAlex, arXiv"])
+
+    subgraph ORIN["Orin NX - Piper's body (src/main.py)"]
+        direction TB
+        senses["Senses<br/>piper_audio/listener (Whisper)<br/>piper_vision (C920: detect, track, recognise)"]
+        quick["Quick responder<br/>piper_brain/quick_responder"]
+        sup["Supervisor (LangGraph)<br/>piper_brain/supervisor<br/>+ system_dna.md, profiles/,<br/>what she knows about the person"]
+        skills["Skills<br/>meet_person, get_to_know (one question),<br/>face_test, calendar reminders"]
+        body["Body<br/>piper_audio (Kokoro / Piper TTS)<br/>piper_head (face screen, STS3215 servos)"]
+        links["Links to the mind<br/>research_hold, people_client,<br/>conversation_log"]
+        senses --> quick --> sup
+        senses --> skills
+        sup --> body
+        skills --> body
+        skills --> links
+        sup --> links
+    end
+
+    subgraph MIND["piper-mind - research VM"]
+        direction TB
+        rhythm["Research rhythm (piper_research/rhythm)<br/>02-05 explore · 05-07 consolidate · 07 report"]
+        loop["Research loop (loop, synthesis, verify, mastery)<br/>wiki, sep, papers"]
+        digest["People digest (people_digest)<br/>conversations -> facts, portraits"]
+        store[("Memory store - SQLite (piper_memory)<br/>topics, findings, insights, sources,<br/>people, conversations, person facts")]
+        dash["Dashboard + API (piper_dashboard)<br/>Topics, People, Health tabs;<br/>research hold, people endpoints"]
+        rhythm --> loop --> store
+        rhythm --> digest --> store
+        dash <--> store
+    end
+
+    subgraph QUANTUM["QUANTUM PC - Ollama (RTX 5070 12 GB)"]
+        chat["Chat model<br/>qwen3:14b"]
+        research["Research model<br/>qwen3:30b-a3b<br/>(research, digest, grading)"]
+    end
+
+    people --> senses
+    body --> people
+    web --> loop
+    sup --> chat
+    loop --> research
+    digest --> research
+    links <-->|"hold, conversations,<br/>question, context"| dash
+```
+
+| Path | What travels |
+|---|---|
+| Orin -> QUANTUM | each conversational reply (`qwen3:14b`, thinking off) |
+| Orin <-> piper-mind | the research hold while someone talks; each finished conversation; the one question per visit (which, and what happened); what she knows about the person in front of her |
+| piper-mind -> QUANTUM | research (02:00-08:00 only, so the GPU is free for conversation by day) and the nightly people digest |
+| Steve -> piper-mind | the dashboard (`:8080`): topics, mastery confirmations, People, Health |
+
+Planned, not built: her picture of herself (`claude/self_design.md`), research moving to curious-george
+on Colab, and Mecca as her scout over ROS.
+
 ---
 
 ## 1. Status
@@ -60,6 +124,7 @@ Piper's research side - curiosity, choosing what to study and checking whether s
                                      supervisor (LangGraph) ─► Ollama on the LAN ─────┘
                                      + persona and purpose (system_dna.md)
                                      + person's profile (profiles/<name>.md)
+                                     + what she knows about them (piper-mind)
                                      + date, time, cached weather
 ```
 
@@ -257,6 +322,54 @@ The rhythm can also be started by hand: `python3 src/piper_research/service.py -
 `--session 2` instead researches for two hours, writes a summary and stops. For plain timed research
 instead, set `research.windows` in `config.yaml` (several allowed; a window may cross midnight) or
 `PIPER_RESEARCH_WINDOWS="01:00-08:00"`.
+
+### 5.5a The people Piper knows
+
+Piper's most important research topic is the people she talks to - learned from her own
+conversations, not from Wikipedia (design: `people_design.md` in the Claude project docs).
+
+- **Every visit** (from the greeting or wake word until she goes idle) is sent from the Orin to
+  piper-mind (`POST /api/conversations`), with the name vision gave each line. If piper-mind can't be
+  reached it waits in `log/conversations/` and goes with the next one.
+- **One question per visit**: when she meets someone new, and when someone comes back after a real
+  absence (at most once a day per person, `people.ask_min_hours`), she asks one question from
+  `people_questions.yaml` instead of "How can I help?". Never one already answered or declined; two
+  declines in a row double the wait. Silence, "not now" or a request instead of an answer is fine -
+  a request is answered straight away.
+- **Overnight**, at the start of the 05:00 consolidation, the research model digests the day's
+  conversations (`piper_research/people_digest.py`): what each person said about themselves
+  (hobbies, interests, projects, plans, age, likes, how they like her to talk) and the subjects they
+  ask her about, then rewrites each changed person's short portrait. Health, money, relationships,
+  religion, politics and anything about other people are never kept - the prompt says so, and every
+  fact is checked again in code.
+- **In conversation** the supervisor adds what she knows about the person (portrait, facts, what they
+  often ask about, what they said last time), with a rule to use it naturally and invent nothing.
+- **"What do you know about me?"** - she tells you. **"Forget me"** / **"forget everything about me"**
+  deletes the face prints and everything she knows (their lines are removed from shared conversations).
+- The dashboard's **People** tab shows everything she keeps about anyone; delete a fact, stop a
+  question, or forget a person.
+
+Settings: the `people` section of `config.yaml` (`enabled`, `ask_question`, `ask_min_hours`,
+`digest_minutes` ...). Schema v6 adds the tables; the research service migrates the database when it
+starts (instant - new tables only).
+
+### 5.5b Piper herself, and quiet by voice
+
+- **About yourself** (design: `self_design.md` in the Claude project docs): every reply's prompt carries
+  a short block about her - her body, models and schedule (read live on the Orin,
+  `piper_brain/self_model.py`), what Steve has told her about herself, and a **brief of her own
+  research** (topics in progress with her current position, what she has mastered, last night's work -
+  `piper_memory/self_store.py`, `GET /api/self/context`). She talks about her research from that brief
+  and no longer has to say she doesn't have her notes.
+- **Her questions about herself**: only Steve (`people.owner`). His visit's one question alternates -
+  about him, then about her - with at most one about her a day (`self_questions.yaml`). The nightly
+  digest turns his answers (and anything else he tells her about herself) into self facts; nothing
+  finer than a town or a room is kept for where she lives. The People tab's **Piper herself** card
+  shows them.
+- **Quiet by voice**: "Piper, please go quiet" - no greetings, questions, reminders or replies, and
+  nothing she hears is logged, until "Piper, I have a question" (or "wake up") - `piper_brain/modes.py`.
+  The microphone stays open for that; `--quiet` / `start_quiet.sh` still keeps it closed (only a
+  restart ends that one).
 
 ### 5.6 Dashboard
 
@@ -469,6 +582,9 @@ vision:
    dedicated wake-word model (openWakeWord), streaming speech (start speaking before the whole reply
    is generated), talking over Piper using the SP-200's echo cancellation, research findings
    available to the conversation (she can't recall them yet).
+5a. **The people she knows** - *phase 1 built (test case)*: conversations to piper-mind, one question per
+   visit, the nightly digest, what she knows in the prompt, the People tab. Phase 2: follow-up
+   questions she writes herself, weekly patterns per person, adapting to each person.
 6. **Research and curiosity**: research limited to 02:00-08:00 for now; proposal to move it to
    curious-george on Colab (section 9, the decision log (Claude project docs)).
 

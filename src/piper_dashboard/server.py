@@ -11,8 +11,19 @@ interface): keep it on the LAN - never forward the port to the internet (the top
 The Health tab (health.py) shows what piper_health's monitor sends in - live snapshots and finished
 reports - and the reports saved on this machine. It works without the memory database.
 
-Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-11-25
+The People tab and the Orin use the people endpoints: GET /api/people, /api/people/<name>,
+/api/people/<name>/context, /api/people/<name>/next_question; POST /api/conversations (a finished visit),
+/api/people/<name>/question (what happened to the one question), /api/people/<name>/forget,
+/api/people/facts/<id>/delete, /api/people/questions/<id>/retire. These write to the people tables with
+short-lived connections of their own.
+
+Piper herself: GET /api/self (dashboard), /api/self/context (the Orin); POST /api/self/facts/<id>/delete,
+/api/self/questions/<id>/retire.
+
+Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
 History:
+    1.3.0  2026-12-01  Self endpoints (piper_memory/self_store.py).
+    1.2.0  2026-12-01  People endpoints (piper_memory/people.py).
     1.1.0  2026-11-25  Health endpoints: GET /api/health, /api/health/report; POST /api/health/live,
                        /api/health/report. POST bodies over 8 MB are refused. First version block.
 """
@@ -24,7 +35,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -56,6 +67,20 @@ class Dashboard:
             return health.overview()
         if route == "/api/health/report":
             return health.report(one("name"))
+        if route == "/api/people":                                       # the people tables: their own connections
+            return api.people_list(self.path)
+        if route == "/api/self":
+            return api.self_detail(self.path)
+        if route == "/api/self/context":
+            return api.self_context(self.path)
+        m = re.fullmatch(r"/api/people/([^/]+)(/context|/next_question)?", route)
+        if m:
+            name = unquote(m.group(1))
+            if m.group(2) == "/context":
+                return api.person_context(self.path, name, int(CONFIG["people"]["context_facts"]))
+            if m.group(2) == "/next_question":
+                return api.next_question(self.path, name)
+            return api.person_detail(self.path, name) or {"error": "unknown person"}
         with self.lock:
             mem = self.store()
             if route == "/api/status":
@@ -106,6 +131,26 @@ class Dashboard:
             return api.research_hold_request(self.path, float(body.get("seconds", 300)))
         if route == "/api/research/release":
             return api.research_hold_request(self.path, release=True)
+        if route == "/api/conversations":                                # a finished visit, from the Orin
+            return api.add_conversation(self.path, body)
+        m = re.fullmatch(r"/api/self/facts/(\d+)/delete", route)
+        if m:
+            return {"ok": api.delete_self_fact(self.path, int(m.group(1)))}
+        m = re.fullmatch(r"/api/self/questions/(\d+)/retire", route)
+        if m:
+            return {"ok": api.retire_self_question(self.path, int(m.group(1)))}
+        m = re.fullmatch(r"/api/people/facts/(\d+)/delete", route)
+        if m:
+            return {"ok": api.delete_person_fact(self.path, int(m.group(1)))}
+        m = re.fullmatch(r"/api/people/questions/(\d+)/retire", route)
+        if m:
+            return {"ok": api.retire_person_question(self.path, int(m.group(1)))}
+        m = re.fullmatch(r"/api/people/([^/]+)/(question|forget)", route)
+        if m:
+            name = unquote(m.group(1))
+            if m.group(2) == "question":                                 # body: {"id", "outcome", "answer", "at"}
+                return {"ok": api.record_question(self.path, name, body)}
+            return api.forget_person(self.path, name)
         m = re.fullmatch(r"/api/notable/(\d+)/reviewed", route)
         if m:
             return {"ok": api.mark_reviewed(self.path, int(m.group(1)))}

@@ -1,8 +1,13 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.4.0  2026-12-01  ABOUT YOURSELF (self.self_model, a SelfModel set by main.py): her body, models, schedule,
+                       what Steve told her about herself, and the brief of her own research.
+    1.3.0  2026-12-01  What Piper knows about the person she's talking to (self.people, a PeopleClient set by
+                       main.py: piper-mind's portrait, facts, interests, last talk) goes in the context, after
+                       the hand-written profile - with a rule to use it naturally and never invent more.
     1.2.0  2026-11-29  Calendar: the owner's agenda (self.agenda, set by main.py) goes in the context, with
                        a rule never to invent events.
     1.1.0  2026-11-24  Thinking mode off for qwen3 (llm.think); any <think> block is removed before speaking.
@@ -85,6 +90,37 @@ def spoken_reply(text: str, max_sentences: int = 3) -> str:
     return " ".join(kept).strip()
 
 
+def _ago(iso: str) -> str:
+    from datetime import datetime, timezone
+    try:
+        days = (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return "recently"
+    return "earlier today" if days < 1 else "yesterday" if days < 2 else f"{int(days)} days ago"
+
+
+def known_person_text(name: str, ctx: dict) -> str:
+    """The prompt block for what Piper knows about `name` (from PeopleClient.context), or ""."""
+    if not ctx:
+        return ""
+    lines = []
+    if ctx.get("portrait"):
+        lines.append(f"- In short: {ctx['portrait']}")
+    for f in ctx.get("facts") or []:
+        lines.append(f"- {f}")
+    if ctx.get("often_asks_about"):
+        lines.append("- Often asks you about: " + "; ".join(ctx["often_asks_about"]))
+    last = ctx.get("last_talk")
+    if last and last.get("they_said"):
+        lines.append(f"- Last time you talked ({_ago(last.get('when'))}) they said: "
+                     + " / ".join(f'"{t[:160]}"' for t in last["they_said"][:3]))
+    if not lines:
+        return ""
+    return (f"\n\nWHAT YOU KNOW ABOUT {name.upper()} (learned from your own conversations):\n" + "\n".join(lines)
+            + "\nUse this naturally when it helps - a follow-up, a fitting example - never recite it as a list. "
+              "Only what is listed here is known; never claim to remember anything else about them.")
+
+
 class PiperSupervisor:
     def __init__(self):
         llm_cfg = CONFIG["llm"]
@@ -105,6 +141,8 @@ class PiperSupervisor:
         self.max_sentences = llm_cfg.get("reply_max_sentences", 3)
         self.system_prompt = SystemMessage(content=load_system_prompt())
         self.agenda = None                    # () -> the calendar agenda text (main.py sets it), or None
+        self.people = None                    # a PeopleClient (main.py sets it): what she knows about people
+        self.self_model = None                # a SelfModel (main.py sets it): what she knows about herself
         self.agenda_owner = str(CONFIG.get("calendar", {}).get("owner", "") or "")
         # build the graph first: it used to be built at the end of the warm-up, so a question asked
         # while the model was still loading crashed Piper ('PiperSupervisor' has no attribute 'graph')
@@ -198,6 +236,17 @@ class PiperSupervisor:
             )
         if state.get("user_context"):
             context_prompt += f"\n\nActive User Profile:\n{state['user_context']}"
+        if self.self_model is not None:
+            try:
+                context_prompt += self.self_model.text()
+            except Exception as e:                        # never let it stop a reply
+                print(f"[Supervisor] Self context failed: {e}")
+        user = state.get("active_user")
+        if user and self.people is not None:
+            try:
+                context_prompt += known_person_text(user, self.people.context(user))
+            except Exception as e:                        # never let it stop a reply
+                print(f"[Supervisor] People context failed: {e}")
 
         max_turns = CONFIG["assistant"].get("max_conversation_turns", 8)
         history_window = state["messages"][-max_turns:]

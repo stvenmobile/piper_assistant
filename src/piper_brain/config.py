@@ -4,8 +4,10 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.8.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.8.0  2026-12-01  people.owner, people.self_questions_file, people.self_min_hours: Piper asks Steve about herself.
+    1.7.0  2026-12-01  people section: the people Piper knows (conversations, the one question, the digest).
     1.6.0  2026-11-29  vision.transcript_file: the dialog persists across restarts.
     1.5.0  2026-11-29  vision.transcript_lines (the preview page's dialog).
     1.4.0  2026-11-29  calendar section (piper_calendar); PIPER_CALENDAR_URLS from .env.
@@ -234,6 +236,21 @@ DEFAULTS: dict = {
     },
     # Google Calendar, read-only, through each calendar's secret iCal address (piper_calendar).
     # The addresses go in .env as PIPER_CALENDAR_URLS (space separated) - never here or in git.
+    "people": {                           # the people Piper knows (piper_memory/people.py, people_digest.py)
+        "enabled": True,                  # conversations go to piper-mind; she asks one question per visit
+        "ask_question": True,             # the one question per visit (off: she still remembers conversations)
+        "ask_min_hours": 12,              # at most one question per person this often (two declines in a row
+                                          #   double the wait)
+        "questions_file": "people_questions.yaml",   # the starter questions (relative to the repo)
+        "owner": "Steve",                 # the only one she asks about herself (self_questions_file); his
+                                          #   visit's question alternates: about him, then about her
+        "self_questions_file": "self_questions.yaml",
+        "self_min_hours": 24,             # at most one question about herself this often
+        "spool_dir": "log/conversations", # the Orin keeps conversations here while piper-mind is unreachable
+        "context_facts": 8,               # facts about the person put in the conversation prompt
+        "context_cache_s": 300,           # the Orin asks piper-mind for them at most this often per person
+        "digest_minutes": 30,             # the nightly digest's share of the consolidation, at most
+    },
     "calendar": {
         "enabled": True,
         "urls": "",                       # from PIPER_CALENDAR_URLS

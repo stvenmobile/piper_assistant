@@ -1,0 +1,415 @@
+"""
+The people Piper knows - her most important research topic, whose source is her own conversations.
+
+    people = People(con)                          any sqlite3 connection to the memory database (the
+                                                  research service's, or a short-lived one of the
+                                                  dashboard's); the tables are created if missing
+    people.add_conversation(payload)              a finished visit, sent by the Orin
+    people.next_question(name, bank)              the one question for this visit (or None)
+    people.record_question(name, qid, outcome, answer)
+    people.context(name)                          what conversation gets: portrait, facts, interests,
+                                                  what they talked about last time
+    people.forget(name)                           everything about them, gone (their lines redacted
+                                                  from shared conversations)
+
+The digest that turns conversations into facts is piper_research/people_digest.py (it needs the model).
+
+Rules kept here, whoever writes:
+  * facts only in FACT_CATEGORIES; nothing else is stored (people_digest.py also filters)
+  * the one question: at most once per ask_min_hours per person; each two declines in a row double
+    the wait; a question answered or declined is never asked again
+  * a person is created when Piper first hears from them; the starter questions are seeded then
+
+Version 1.1.0 - created 2026-12-01, last modified 2026-12-01
+History:
+    1.1.0  2026-12-01  visit_due / last_question_at / mark_asked: the owner's questions alternate between
+                       about him and about Piper herself (piper_dashboard/api.next_question).
+    1.0.0  2026-12-01  First version (people design 0.2, phase 1).
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+
+from piper_memory.schema import FACT_CATEGORIES, FACT_KINDS, PEOPLE_DDL, QUESTION_STATUS
+
+MAX_TURNS = 400                 # a conversation keeps at most this many lines
+MAX_TEXT = 2000                 # ... each at most this long
+OUTCOMES = ("answered", "declined")
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _iso(t) -> str:
+    """A time from the Orin: epoch seconds or ISO text -> ISO UTC."""
+    if isinstance(t, (int, float)):
+        return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
+    try:
+        d = datetime.fromisoformat(str(t))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+    except ValueError:
+        return now()
+
+
+def clean_name(name) -> str:
+    return " ".join(str(name or "").split())[:40]
+
+
+def load_bank(path) -> list[dict]:
+    """The starter questions (people_questions.yaml): [{"key", "text", "when": first | later}], in
+    asking order - first-meeting questions first."""
+    import yaml
+    p = Path(path)
+    if not p.exists():
+        return []
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    out = []
+    for when in ("first", "later"):
+        for q in data.get(when) or []:
+            if isinstance(q, dict) and q.get("key") and q.get("text"):
+                out.append({"key": str(q["key"]), "text": " ".join(str(q["text"]).split()), "when": when})
+    return out
+
+
+def _blob(v):
+    return None if v is None else np.asarray(v, dtype=np.float32).tobytes()
+
+
+def _vec(b):
+    return None if b is None else np.frombuffer(b, dtype=np.float32)
+
+
+class People:
+    def __init__(self, con: sqlite3.Connection, embedder=None, lock=None):
+        self.db = con
+        self.db.row_factory = sqlite3.Row
+        self.embedder = embedder
+        self.lock = lock or threading.RLock()
+        with self.lock:
+            self.db.executescript(PEOPLE_DDL)        # the tables, if this database predates them
+
+    @classmethod
+    def open(cls, path, embedder=None) -> "People":
+        """A short-lived writer of its own (the dashboard: its main store is read-only)."""
+        con = sqlite3.connect(str(path), timeout=10, check_same_thread=False)
+        con.execute("PRAGMA foreign_keys=ON")
+        return cls(con, embedder)
+
+    def close(self):
+        self.db.close()
+
+    def _embed(self, text: str):
+        if self.embedder is None:
+            return None
+        try:
+            return self.embedder.embed([text])[0]
+        except Exception:                            # no embedder: stored unembedded
+            return None
+
+    # ---- people -----------------------------------------------------------------------------------
+    def get(self, name) -> dict | None:
+        row = self.db.execute("SELECT * FROM people WHERE name = ?", (clean_name(name),)).fetchone()
+        return dict(row) if row else None
+
+    def person(self, name, bank: list[dict] | None = None, at: str | None = None) -> dict:
+        """The person called `name`, created (with the starter questions) if new."""
+        name = clean_name(name)
+        if not name:
+            raise ValueError("a person needs a name")
+        p = self.get(name)
+        if p:
+            return p
+        with self.lock, self.db:
+            pid = self.db.execute("INSERT INTO people (name, first_met) VALUES (?, ?)", (name, at or now())).lastrowid
+        self.seed_questions(pid, bank or [])
+        return self.get(name)
+
+    def all(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT p.*, (SELECT COUNT(*) FROM person_facts f WHERE f.person_id = p.id AND f.superseded_by IS NULL) AS facts,"
+            " (SELECT COUNT(*) FROM person_questions q WHERE q.person_id = p.id AND q.status = 'open') AS open_questions"
+            " FROM people p ORDER BY p.last_seen DESC, p.name").fetchall()
+        return [dict(r) for r in rows]
+
+    def seed_questions(self, person_id: int, bank: list[dict]) -> int:
+        """Add any starter questions this person doesn't have yet (a new one in the bank reaches
+        everyone); existing ones keep their status."""
+        n = 0
+        with self.lock, self.db:
+            for seq, q in enumerate(bank):
+                n += self.db.execute(
+                    "INSERT OR IGNORE INTO person_questions (person_id, key, text, origin, seq, created_at)"
+                    " VALUES (?, ?, ?, 'starter', ?, ?)", (person_id, q["key"], q["text"], seq, now())).rowcount
+        return n
+
+    # ---- conversations ----------------------------------------------------------------------------
+    def add_conversation(self, payload: dict, bank: list[dict] | None = None) -> int | None:
+        """A finished visit from the Orin: {"started_at", "ended_at", "turns": [{"who", "role", "text", "t"}],
+        "question": {...}}. People who spoke are created / marked seen. Returns its id, or None if
+        nobody but Piper spoke. A visit sent twice (spooled and resent) is stored once."""
+        turns = []
+        for t in (payload.get("turns") or [])[:MAX_TURNS]:
+            text = " ".join(str(t.get("text", "")).split())[:MAX_TEXT]
+            role = "piper" if t.get("role") == "piper" else "person"
+            who = "Piper" if role == "piper" else clean_name(t.get("who"))
+            if text and who:
+                turns.append({"who": who, "role": role, "text": text, "t": _iso(t.get("t", 0))})
+        names = []
+        for t in turns:
+            if t["role"] == "person" and t["who"].lower() != "someone" and t["who"] not in names:
+                names.append(t["who"])
+        if not names:
+            return None
+        start = _iso(payload.get("started_at") or turns[0]["t"])
+        end = _iso(payload.get("ended_at") or turns[-1]["t"])
+        q = payload.get("question") or {}
+        with self.lock:
+            dup = self.db.execute("SELECT id FROM conversations WHERE started_at = ? AND people = ?",
+                                  (start, json.dumps(names))).fetchone()
+            if dup:
+                return dup["id"]
+            for n in names:
+                p = self.person(n, bank, at=start)
+                with self.db:
+                    self.db.execute("UPDATE people SET last_seen = MAX(COALESCE(last_seen, ''), ?), visits = visits + 1"
+                                    " WHERE id = ?", (end, p["id"]))
+            with self.db:
+                return self.db.execute(
+                    "INSERT INTO conversations (started_at, ended_at, people, turns, question, received_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (start, end, json.dumps(names), json.dumps(turns), json.dumps(q), now())).lastrowid
+
+    def conversations(self, name: str | None = None, limit: int = 20) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM conversations ORDER BY started_at DESC LIMIT ?", (limit * 5 if name else limit,))
+        out = []
+        for r in rows:
+            c = {**dict(r), "people": json.loads(r["people"]), "turns": json.loads(r["turns"]),
+                 "question": json.loads(r["question"]), "digest": json.loads(r["digest"])}
+            if name and clean_name(name).lower() not in (n.lower() for n in c["people"]):
+                continue
+            out.append(c)
+            if len(out) >= limit:
+                break
+        return out
+
+    def undigested(self, limit: int = 50) -> list[dict]:
+        rows = self.db.execute("SELECT id FROM conversations WHERE digested_at IS NULL ORDER BY started_at LIMIT ?", (limit,))
+        ids = [r["id"] for r in rows]
+        return [c for c in (self.conversation(i) for i in ids) if c]
+
+    def conversation(self, cid: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()
+        if not r:
+            return None
+        return {**dict(r), "people": json.loads(r["people"]), "turns": json.loads(r["turns"]),
+                "question": json.loads(r["question"]), "digest": json.loads(r["digest"])}
+
+    def mark_digested(self, cid: int, done: bool = True, **info):
+        cur = self.conversation(cid)
+        if not cur:
+            return
+        digest = {**cur["digest"], **info}
+        with self.lock, self.db:
+            self.db.execute("UPDATE conversations SET digested_at = ?, digest = ? WHERE id = ?",
+                            (now() if done else None, json.dumps(digest), cid))
+
+    # ---- the one question per visit ---------------------------------------------------------------
+    def next_question(self, name, bank: list[dict] | None = None, ask_min_hours: float = 12,
+                      at: datetime | None = None) -> dict | None:
+        """The question to ask `name` on this visit, or None (asked too recently, or nothing left).
+        Someone not met yet gets created (they are being met right now)."""
+        at = at or datetime.now(timezone.utc)
+        p = self.person(name, bank)
+        if bank:
+            self.seed_questions(p["id"], bank)       # questions added to the bank since
+        if not self.visit_due(name, ask_min_hours, at):
+            return None
+        row = self.db.execute("SELECT id, key, text FROM person_questions WHERE person_id = ? AND status = 'open'"
+                              " ORDER BY seq, id LIMIT 1", (p["id"],)).fetchone()
+        return dict(row) if row else None
+
+    def visit_due(self, name, ask_min_hours: float = 12, at: datetime | None = None) -> bool:
+        """May Piper ask `name` a question on this visit (about them or about herself)?"""
+        at = at or datetime.now(timezone.utc)
+        p = self.get(name)
+        if not p or not p["last_asked"]:
+            return True
+        wait = ask_min_hours * (2 ** (p["declines_in_row"] // 2))        # each 2 declines double the wait
+        return at - datetime.fromisoformat(p["last_asked"]) >= timedelta(hours=wait)
+
+    def last_question_at(self, name) -> datetime | None:
+        """When Piper last asked `name` a question about THEM."""
+        p = self.get(name)
+        if not p:
+            return None
+        r = self.db.execute("SELECT MAX(asked_at) AS t FROM person_questions WHERE person_id = ?", (p["id"],)).fetchone()
+        return datetime.fromisoformat(r["t"]) if r and r["t"] else None
+
+    def mark_asked(self, name, at: str | None = None):
+        """A question about Piper herself was asked on this visit: it counts as the visit's question."""
+        with self.lock, self.db:
+            self.db.execute("UPDATE people SET last_asked = ? WHERE name = ?", (at or now(), clean_name(name)))
+
+    def record_question(self, name, question_id: int, outcome: str, answer: str = "", at: str | None = None) -> bool:
+        """What happened when Piper asked: answered (with the answer) or declined (silence, "not now",
+        a change of subject). Either way it isn't asked again."""
+        if outcome not in OUTCOMES:
+            raise ValueError(f"outcome must be one of {OUTCOMES}")
+        p = self.get(name)
+        if not p:
+            return False
+        at = at or now()
+        answer = " ".join(str(answer or "").split())[:MAX_TEXT]
+        with self.lock, self.db:
+            n = self.db.execute("UPDATE person_questions SET status = ?, asked_at = ?, answer = ? WHERE id = ? AND person_id = ?",
+                                (outcome, at, answer if outcome == "answered" else "", question_id, p["id"])).rowcount
+            if not n:
+                return False
+            if outcome == "answered":
+                self.db.execute("UPDATE people SET last_asked = ?, asked = asked + 1, answered = answered + 1,"
+                                " declines_in_row = 0 WHERE id = ?", (at, p["id"]))
+            else:
+                self.db.execute("UPDATE people SET last_asked = ?, asked = asked + 1, declines_in_row = declines_in_row + 1"
+                                " WHERE id = ?", (at, p["id"]))
+        return True
+
+    def questions(self, name) -> list[dict]:
+        p = self.get(name)
+        if not p:
+            return []
+        return [dict(r) for r in self.db.execute("SELECT * FROM person_questions WHERE person_id = ? ORDER BY seq, id", (p["id"],))]
+
+    def retire_question(self, question_id: int) -> bool:
+        with self.lock, self.db:
+            return self.db.execute("UPDATE person_questions SET status = 'retired' WHERE id = ? AND status = 'open'",
+                                   (question_id,)).rowcount > 0
+
+    # ---- facts ------------------------------------------------------------------------------------
+    def facts(self, name, current_only: bool = True) -> list[dict]:
+        p = self.get(name)
+        if not p:
+            return []
+        sql = "SELECT * FROM person_facts WHERE person_id = ?" + (" AND superseded_by IS NULL" if current_only else "")
+        rows = self.db.execute(sql + " ORDER BY confirmed_at DESC, id DESC", (p["id"],)).fetchall()
+        return [{k: r[k] for k in r.keys() if k != "embedding"} for r in rows]
+
+    def add_fact(self, name, text: str, category: str, kind: str = "stated", confidence: float | None = None,
+                 conversation_id: int | None = None, replaces: int | None = None, at: str | None = None) -> int:
+        """Store one fact about `name`. replaces: the id of a fact it updates (that one is superseded)."""
+        if category not in FACT_CATEGORIES:
+            raise ValueError(f"category must be one of {FACT_CATEGORIES}")
+        if kind not in FACT_KINDS:
+            raise ValueError(f"kind must be one of {FACT_KINDS}")
+        text = " ".join(str(text).split())[:500]
+        if not text:
+            raise ValueError("empty fact")
+        p = self.person(name)
+        at = at or now()
+        conf = confidence if confidence is not None else (0.9 if kind == "stated" else 0.6)
+        vec = self._embed(text)
+        with self.lock, self.db:
+            fid = self.db.execute(
+                "INSERT INTO person_facts (person_id, text, kind, category, confidence, created_at, confirmed_at,"
+                " conversation_id, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (p["id"], text, kind, category, conf, at, at, conversation_id, _blob(vec))).lastrowid
+            if replaces:
+                self.db.execute("UPDATE person_facts SET superseded_by = ? WHERE id = ? AND person_id = ?",
+                                (fid, replaces, p["id"]))
+        return fid
+
+    def confirm_fact(self, fact_id: int, at: str | None = None):
+        with self.lock, self.db:
+            self.db.execute("UPDATE person_facts SET times = times + 1, confirmed_at = ? WHERE id = ?", (at or now(), fact_id))
+
+    def similar_fact(self, name, text: str, min_score: float = 0.92, kind: str | None = None) -> dict | None:
+        """A current fact about `name` that says the same thing (by embedding), or None."""
+        v = self._embed(text)
+        if v is None:
+            low = " ".join(text.lower().split())
+            for f in self.facts(name):
+                if " ".join(f["text"].lower().split()) == low and (kind is None or f["kind"] == kind):
+                    return f
+            return None
+        p = self.get(name)
+        if not p:
+            return None
+        best, score = None, min_score
+        for r in self.db.execute("SELECT id, kind, embedding FROM person_facts WHERE person_id = ? AND superseded_by IS NULL"
+                                 " AND embedding IS NOT NULL", (p["id"],)):
+            if kind and r["kind"] != kind:
+                continue
+            s = float(np.dot(_vec(r["embedding"]), v))
+            if s >= score:
+                best, score = r["id"], s
+        return self.fact(best) if best else None
+
+    def fact(self, fact_id) -> dict | None:
+        r = self.db.execute("SELECT * FROM person_facts WHERE id = ?", (fact_id,)).fetchone()
+        return {k: r[k] for k in r.keys() if k != "embedding"} if r else None
+
+    def delete_fact(self, fact_id: int) -> bool:
+        with self.lock, self.db:
+            self.db.execute("UPDATE person_facts SET superseded_by = NULL WHERE superseded_by = ?", (fact_id,))
+            return self.db.execute("DELETE FROM person_facts WHERE id = ?", (fact_id,)).rowcount > 0
+
+    def set_portrait(self, name, text: str):
+        with self.lock, self.db:
+            self.db.execute("UPDATE people SET portrait = ?, portrait_at = ? WHERE name = ?",
+                            (" ".join(str(text).split())[:800], now(), clean_name(name)))
+
+    # ---- for conversation -------------------------------------------------------------------------
+    def context(self, name, max_facts: int = 8) -> dict | None:
+        """What Piper knows about `name`, for the conversation prompt: the portrait, the most recently
+        confirmed stated facts, what they often ask about, and the last conversation's subject."""
+        p = self.get(name)
+        if not p:
+            return None
+        facts = self.facts(name)
+        stated = [f["text"] for f in facts if f["kind"] == "stated"][:max_facts]
+        asks = [f["text"] for f in sorted(facts, key=lambda f: -f["times"])
+                if f["kind"] == "observed" and f["times"] >= 2][:4]
+        last = self.conversations(name, limit=1)
+        last_talk = None
+        if last:
+            said = [t["text"] for t in last[0]["turns"] if t["role"] == "person" and t["who"].lower() == p["name"].lower()]
+            if said:
+                last_talk = {"when": last[0]["started_at"], "they_said": said[:3]}
+        return {"name": p["name"], "first_met": p["first_met"], "visits": p["visits"], "portrait": p["portrait"],
+                "facts": stated, "often_asks_about": asks, "last_talk": last_talk}
+
+    def forget(self, name) -> dict:
+        """Everything Piper knows about `name`: their facts, questions, portrait and record, and their
+        lines in conversations (a conversation with nobody else left in it goes entirely)."""
+        p = self.get(name)
+        if not p:
+            return {"ok": False}
+        who = p["name"].lower()
+        removed = {"facts": 0, "conversations": 0, "redacted": 0}
+        with self.lock, self.db:
+            removed["facts"] = self.db.execute("DELETE FROM person_facts WHERE person_id = ?", (p["id"],)).rowcount
+            self.db.execute("DELETE FROM person_questions WHERE person_id = ?", (p["id"],))
+            for r in self.db.execute("SELECT id, people, turns, question FROM conversations").fetchall():
+                names = json.loads(r["people"])
+                if who not in (n.lower() for n in names):
+                    continue
+                others = [n for n in names if n.lower() != who]
+                if not others:
+                    self.db.execute("DELETE FROM conversations WHERE id = ?", (r["id"],))
+                    removed["conversations"] += 1
+                    continue
+                turns = [t for t in json.loads(r["turns"]) if not (t["role"] == "person" and t["who"].lower() == who)]
+                q = json.loads(r["question"])
+                if str(q.get("person", "")).lower() == who:
+                    q = {}
+                self.db.execute("UPDATE conversations SET people = ?, turns = ?, question = ? WHERE id = ?",
+                                (json.dumps(others), json.dumps(turns), json.dumps(q), r["id"]))
+                removed["redacted"] += 1
+            self.db.execute("DELETE FROM people WHERE id = ?", (p["id"],))
+        return {"ok": True, **removed}

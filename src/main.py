@@ -6,8 +6,17 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
                                    never speaks (also /quiet); research, vision and the head
                                    still run. 'q' + Enter exits either way.
 
-Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
+replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
+
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.4.0  2026-12-01  Quiet by voice: "Piper, please go quiet" / "Piper, I have a question" (modes.py).
+                       What she knows about herself, with her research brief, goes in the prompt (SelfModel).
+    1.3.0  2026-12-01  The people Piper knows: every visit's conversation goes to piper-mind when she goes IDLE
+                       (ConversationLog -> PeopleClient, spooled if piper-mind is away); her one question per
+                       visit (get_to_know, via meet_person); what she knows about them goes in the prompt.
+                       A request given instead of an answer to her question is answered straight away.
     1.2.0  2026-11-29  The running dialog (everything heard and said) goes to the vision preview page.
     1.1.0  2026-11-29  Calendar: reminders spoken when the owner is in view (piper_calendar), and the agenda
                        handed to the supervisor for "what's on my calendar?".
@@ -56,11 +65,16 @@ from piper_brain.research_hold import ResearchHold, just_attention
 from piper_brain.supervisor import PiperSupervisor, PiperBrainState
 from piper_brain.state import AgentState, create_initial_state, append_and_truncate_message
 from piper_brain.journal import ActivityJournal
+from piper_brain.conversation_log import ConversationLog
+from piper_brain.people_client import PeopleClient
+from piper_brain.modes import is_go_quiet, is_return
+from piper_brain.self_model import SelfModel
 from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
 from piper_skills import Context
 from piper_skills.face_test import FaceTest
+from piper_skills.get_to_know import GetToKnow
 from piper_skills.meet_person import MeetPerson, is_forget_request
 from piper_vision.client import VisionClient
 
@@ -71,6 +85,8 @@ running = True
 head = HeadClient()        # the link to piper-watch's mouth (silently does nothing if it isn't there)
 expression = Expression(head)   # the mouth OLED: expression + status symbol (piper_head/expression.py)
 research = ResearchHold()  # holds research on piper-mind while someone talks to Piper
+people = PeopleClient()    # what Piper knows about people (kept on piper-mind)
+conversation = ConversationLog()   # this visit's conversation, sent to piper-mind when it ends
 
 
 def set_status(state: AgentState, status: str, mood: str = "neutral"):
@@ -79,6 +95,9 @@ def set_status(state: AgentState, status: str, mood: str = "neutral"):
     expression.assistant(status, mood)
     if status == "IDLE":
         research.release()                  # the conversation is over: research carries on
+        payload = conversation.finish()     # ... and goes to piper-mind, to learn from tonight
+        if payload:
+            threading.Thread(target=people.send_conversation, args=(payload,), daemon=True).start()
 
 
 def make_speaker():
@@ -139,6 +158,7 @@ def main():
         """Say `text`. The mouth shows "thinking" while the voice is synthesized and starts talking when the
         sound starts (synthesis takes a moment, longer for long replies)."""
         vision.transcript("Piper", text, role="piper")         # the preview page's running dialog
+        conversation.add("Piper", text, "piper")
         if state["status"] != "IDLE":                 # (the startup greeting: stay dark until the sound starts)
             set_status(state, "PROCESSING")
         speaker.speak(text, on_start=lambda: set_status(state, "SPEAKING", mood))
@@ -156,6 +176,7 @@ def main():
     # she doesn't know by name - piper_skills/meet_person.py). Without it, the old default.
     vision = VisionClient()
     active_user = None
+    quiet = False                         # "Piper, please go quiet" until "Piper, I have a question"
 
     # everything Piper hears goes to the preview page's dialog, under the name of whoever is in view
     def heard_by_name() -> str:
@@ -165,8 +186,10 @@ def main():
     def logged(listen):
         def wrapper(*a, **k):
             text = listen(*a, **k)
-            if text:
-                vision.transcript(heard_by_name(), text, role="person")
+            if text and not quiet:                     # quiet: nothing she hears is kept
+                who = heard_by_name()
+                vision.transcript(who, text, role="person")
+                conversation.add(who, text)
             return text
         return wrapper
 
@@ -185,9 +208,17 @@ def main():
             print(f"[User]: {text}")
         return text
 
-    meet = MeetPerson(Context(say=say, hear=hear, vision=vision, log=journal.log),
+    skill_ctx = Context(say=say, hear=hear, vision=vision, log=journal.log)
+    pcfg = CONFIG["people"]
+    gtk = GetToKnow(skill_ctx, people, ask_min_hours=float(pcfg["ask_min_hours"]),
+                    enabled=bool(pcfg["enabled"] and pcfg["ask_question"]), on_asked=conversation.note_question)
+    meet = MeetPerson(skill_ctx,
                       welcome_back_s=60 * float(CONFIG["assistant"]["welcome_back_minutes"]),
-                      required=bool(CONFIG["assistant"]["require_known_person"]))
+                      required=bool(CONFIG["assistant"]["require_known_person"]),
+                      people=people, get_to_know=gtk)
+    supervisor.people = people              # what she knows about the person goes in the prompt
+    supervisor.self_model = SelfModel(people)   # ... and about herself, with her research brief
+    threading.Thread(target=people.flush, daemon=True).start()   # conversations kept while piper-mind was away
 
     face_test = FaceTest(expression, say)       # "Piper, smile", "show me your faces", ...
 
@@ -212,7 +243,7 @@ def main():
     def check_reminders():
         """Say any calendar reminders that are due (each once), if the owner is here."""
         nonlocal last_reminder_check
-        if reminders is None or time.time() - last_reminder_check < 15:
+        if reminders is None or quiet or time.time() - last_reminder_check < 15:
             return
         last_reminder_check = time.time()
         if not owner_in_view():
@@ -278,33 +309,50 @@ def main():
                 check_reminders()
 
             # 2. State-dependent listening strategy
+            if state["status"] == "IDLE" and quiet:
+                # quiet: only "Piper, I have a question" (or "wake up", ...) is heard
+                raw_text = listener.listen_for_wake_word_and_command()
+                if not raw_text or not is_return(raw_text):
+                    continue
+                quiet = False
+                print("\n[State Transition] QUIET -> ENGAGED")
+                journal.log("STATE", "QUIET -> ENGAGED", f"'{raw_text}'")
+                set_status(state, "ENGAGED")
+                state["last_interaction_time"] = time.time()
+                pause_research("")
+                say("I'm here. What's your question?", "warm")
+                state["last_interaction_time"] = time.time()
+                continue
+
             if state["status"] == "IDLE":
                 # someone new in view, or someone back? (meets / welcomes them - no wake word)
                 name = meet.on_idle()
                 if name:
                     engage(name)
-                    continue
+                    user_text = gtk.take_pending()          # asked her question, they asked one back
+                    if not user_text:
+                        continue
+                else:
+                    raw_text = listener.listen_for_wake_word_and_command()
+                    if not raw_text:
+                        continue
 
-                raw_text = listener.listen_for_wake_word_and_command()
-                if not raw_text:
-                    continue
-
-                print("\n[State Transition] IDLE -> ENGAGED (Wake word detected)")
-                journal.log("STATE", "IDLE -> ENGAGED", f"Wake-word triggered with: '{raw_text}'")
-                # (no chime: the mouth's listening symbol shows she heard her name)
-                set_status(state, "ENGAGED")
-                state["last_interaction_time"] = time.time()
-
-                # Strip wake phrase to isolate actual command if spoken together
-                user_text = listener._strip_wake_word(raw_text)
-                if not user_text:
-                    # Only the wake-word was spoken ("Hi Piper")
-                    user_text = raw_text
-
-                # research on piper-mind pauses for the conversation (and says so if it was running)
-                if pause_research(user_text):
+                    print("\n[State Transition] IDLE -> ENGAGED (Wake word detected)")
+                    journal.log("STATE", "IDLE -> ENGAGED", f"Wake-word triggered with: '{raw_text}'")
+                    # (no chime: the mouth's listening symbol shows she heard her name)
+                    set_status(state, "ENGAGED")
                     state["last_interaction_time"] = time.time()
-                    continue
+
+                    # Strip wake phrase to isolate actual command if spoken together
+                    user_text = listener._strip_wake_word(raw_text)
+                    if not user_text:
+                        # Only the wake-word was spoken ("Hi Piper")
+                        user_text = raw_text
+
+                    # research on piper-mind pauses for the conversation (and says so if it was running)
+                    if pause_research(user_text):
+                        state["last_interaction_time"] = time.time()
+                        continue
             else:
                 print("[Listener] In conversation (listening for follow-up)...")
                 user_text = listener.listen_command_window()
@@ -328,16 +376,30 @@ def main():
 
             print(f"\n[User]: {user_text}")
 
+            # 2a. "Piper, please go quiet": anyone may ask
+            if is_go_quiet(user_text):
+                say("Okay, I'll be quiet. Just say: Piper, I have a question.", "neutral")
+                quiet = True
+                journal.log("STATE", "-> QUIET", f"'{user_text}'")
+                print("[State Transition] -> QUIET (asked to go quiet)")
+                set_status(state, "IDLE")
+                expression.sleep()                 # the sleep mouth, then the dark screen
+                continue
+
             # 2b. Only people Piper knows by name get an answer
             go_ahead, name = meet.gate(user_text)
             if name:
                 active_user = name
             if not go_ahead:
+                pending = gtk.take_pending() if name else None   # met them; they answered her question with one
                 if name:
                     engage(name)
                 else:
                     set_status(state, "IDLE")
-                continue
+                if not pending:
+                    continue
+                user_text = pending
+                print(f"\n[User]: {user_text}")
             if meet.handle_command(user_text, active_user):
                 if is_forget_request(user_text):
                     active_user = None

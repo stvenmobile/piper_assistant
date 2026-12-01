@@ -31,11 +31,33 @@ are views of it).
     tags        light labels for browsing
     events      the activity log the dashboard's live view follows
 
+  PEOPLE PIPER KNOWS (v6) - researched like topics, but from her own conversations, and kept apart
+  from the topics so the research loop never looks people up or links them to its topics:
+    people            one row per person (the name vision knows them by): first met, last seen,
+                      visits, the portrait (a short current summary), and the one-question-per-visit
+                      bookkeeping (when last asked, declines in a row)
+    conversations     one row per visit: who was there, the turns, the question asked and its
+                      answer; digested (into facts) during the nightly consolidation
+    person_facts      one claim about one person: 'stated' (they said it about themselves) or
+                      'observed' (what they ask Piper about); superseded when it changes; embedded
+    person_questions  what Piper would like to ask someone (the starter set; later her own)
+
+  PIPER HERSELF (v7) - what only Steve can tell her about herself (self_store.py):
+    self_facts        where she lives, who built her and why, her name, history, makers, hopes
+    self_questions    what she would like to ask Steve about herself (self_questions.yaml)
+
 Times are ISO-8601 UTC strings. JSON columns hold flexible extras.
+
+Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
+History:
+    1.2.0  2026-12-01  Schema v7: self_facts, self_questions (self_store.py).
+    1.1.0  2026-12-01  Schema v6: people, conversations, person_facts, person_questions (people.py).
+                       First version block in this file.
 """
 
-SCHEMA_VERSION = 5              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
-                                # v4: insights, reports, episodes.kind, topics.stage; v5: mastery
+SCHEMA_VERSION = 7              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
+                                # v4: insights, reports, episodes.kind, topics.stage; v5: mastery;
+                                # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions
 
 # upgrades from each older version (applied in order by MemoryStore)
 MIGRATIONS = {
@@ -82,6 +104,92 @@ INSIGHT_KINDS = ("link", "tension", "hypothesis", "analogy", "pattern")
 INSIGHT_STATUS = ("new", "supported", "weakened", "dropped", "rejected")  # rejected: failed its grounding check
 INSIGHT_CONFIDENCE = {"speculative": 0.3, "plausible": 0.5, "strong": 0.7}
 REPORT_KINDS = ("daily", "weekly", "mastery")   # mastery: the brief written when a topic is deeply explored
+FACT_KINDS = ("stated", "observed")             # person_facts: said by them about themselves / seen in what they ask
+# what Piper may keep about a person - anything else the digest drops (people.py, people_digest.py)
+FACT_CATEGORIES = ("hobbies", "interests", "work_and_projects", "plans", "age", "likes", "how_to_talk", "asks_about")
+QUESTION_STATUS = ("open", "answered", "declined", "retired")
+SELF_CATEGORIES = ("place", "origin", "name", "history", "makers", "hopes")   # what Steve tells her about herself
+
+PEOPLE_DDL = """
+CREATE TABLE IF NOT EXISTS people (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- as vision knows them
+    first_met       TEXT NOT NULL,
+    last_seen       TEXT,
+    visits          INTEGER NOT NULL DEFAULT 0,
+    portrait        TEXT NOT NULL DEFAULT '',  -- 2-3 sentences, rewritten when facts change
+    portrait_at     TEXT,
+    last_asked      TEXT,                      -- the one question per visit
+    asked           INTEGER NOT NULL DEFAULT 0,
+    answered        INTEGER NOT NULL DEFAULT 0,
+    declines_in_row INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS conversations (
+    id          INTEGER PRIMARY KEY,
+    started_at  TEXT NOT NULL,
+    ended_at    TEXT NOT NULL,
+    people      TEXT NOT NULL DEFAULT '[]',    -- JSON: names of the people who spoke
+    turns       TEXT NOT NULL DEFAULT '[]',    -- JSON: [{"who", "role" (person | piper), "text", "t"}]
+    question    TEXT NOT NULL DEFAULT '{}',    -- JSON: {"person", "id", "text", "answer", "outcome"}
+    received_at TEXT NOT NULL,
+    digested_at TEXT,                          -- NULL = not yet turned into facts
+    digest      TEXT NOT NULL DEFAULT '{}'     -- JSON: what the digest did (counts, attempts, error)
+);
+CREATE TABLE IF NOT EXISTS person_facts (
+    id              INTEGER PRIMARY KEY,
+    person_id       INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    text            TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT 'stated',     -- stated | observed
+    category        TEXT NOT NULL,                      -- FACT_CATEGORIES
+    confidence      REAL NOT NULL DEFAULT 0.9,
+    times           INTEGER NOT NULL DEFAULT 1,         -- how often it came up (confirmed)
+    created_at      TEXT NOT NULL,
+    confirmed_at    TEXT NOT NULL,
+    superseded_by   INTEGER REFERENCES person_facts(id) ON DELETE SET NULL,   -- NULL = current
+    conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
+    embedding       BLOB
+);
+CREATE TABLE IF NOT EXISTS person_questions (
+    id          INTEGER PRIMARY KEY,
+    person_id   INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,                 -- the starter question's key (one of each per person)
+    text        TEXT NOT NULL,
+    origin      TEXT NOT NULL DEFAULT 'starter',   -- starter | follow_up (phase 2)
+    seq         INTEGER NOT NULL DEFAULT 0,        -- asking order
+    status      TEXT NOT NULL DEFAULT 'open',      -- open | answered | declined | retired
+    asked_at    TEXT,
+    answer      TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    UNIQUE (person_id, key)
+);
+CREATE INDEX IF NOT EXISTS ix_person_facts  ON person_facts(person_id);
+CREATE INDEX IF NOT EXISTS ix_person_qs     ON person_questions(person_id);
+CREATE INDEX IF NOT EXISTS ix_conv_digested ON conversations(digested_at);
+
+CREATE TABLE IF NOT EXISTS self_facts (
+    id              INTEGER PRIMARY KEY,
+    text            TEXT NOT NULL,                      -- about Piper, as "you ..." ("live in Asheville")
+    category        TEXT NOT NULL,                      -- SELF_CATEGORIES
+    confidence      REAL NOT NULL DEFAULT 0.9,
+    times           INTEGER NOT NULL DEFAULT 1,
+    told_by         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    confirmed_at    TEXT NOT NULL,
+    superseded_by   INTEGER REFERENCES self_facts(id) ON DELETE SET NULL,
+    conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS self_questions (
+    id          INTEGER PRIMARY KEY,
+    key         TEXT NOT NULL UNIQUE,
+    text        TEXT NOT NULL,
+    seq         INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'open',      -- open | answered | declined | retired
+    asked_at    TEXT,
+    asked_of    TEXT NOT NULL DEFAULT '',
+    answer      TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
+);
+"""
 
 DDL = """
 CREATE TABLE IF NOT EXISTS topics (
@@ -255,6 +363,8 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 
 CREATE INDEX IF NOT EXISTS ix_findings_topic   ON findings(topic_id);
+-- (the people tables: PEOPLE_DDL, appended below)
+
 CREATE INDEX IF NOT EXISTS ix_insights_topic   ON insights(topic_id);
 CREATE INDEX IF NOT EXISTS ix_insight_events   ON insight_events(insight_id);
 CREATE INDEX IF NOT EXISTS ix_findings_episode ON findings(episode_id);
@@ -277,3 +387,5 @@ CREATE TRIGGER IF NOT EXISTS findings_au AFTER UPDATE OF text ON findings BEGIN
     INSERT INTO findings_fts(rowid, text) VALUES (new.id, new.text);
 END;
 """
+
+DDL += PEOPLE_DDL
