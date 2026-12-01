@@ -1,8 +1,10 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.4.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.4.1  2026-12-01  The person's profile is labelled as theirs, not her research: asked what she'd been researching,
+                       she presented Steve's profile's focus areas ("geometric interpretability") as her own.
     1.4.0  2026-12-01  ABOUT YOURSELF (self.self_model, a SelfModel set by main.py): her body, models, schedule,
                        what Steve told her about herself, and the brief of her own research.
     1.3.0  2026-12-01  What Piper knows about the person she's talking to (self.people, a PeopleClient set by
@@ -235,7 +237,9 @@ class PiperSupervisor:
                 "if a day isn't listed, say you can only see the next week."
             )
         if state.get("user_context"):
-            context_prompt += f"\n\nActive User Profile:\n{state['user_context']}"
+            who = state.get("active_user") or "the person you're talking to"
+            context_prompt += (f"\n\nABOUT {who.upper()} - the person you're talking to (THEIR interests and work, "
+                               f"never your own research):\n{state['user_context']}")
         if self.self_model is not None:
             try:
                 context_prompt += self.self_model.text()
