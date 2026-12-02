@@ -1,11 +1,38 @@
 """
 Piper Brain: Deterministic quick-response router for low-latency boilerplate interactions.
+
+"Nothing right now" / "I don't need anything" (kind "nothing"): a short answer that says there's
+nothing she can do just now is answered here, and main.py ends the conversation - it used to go to
+the LLM. Only short, plain answers: "nothing, but tell me a joke" or a question still go to the LLM.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+History:
+    1.1.0  2026-12-01  "Nothing right now" answered locally (kind "nothing"). First version block in this file.
 """
 
 import re
 import random
 from datetime import datetime
 from piper_brain.tools import get_local_weather
+
+
+# "nothing right now", "I don't need anything", "I'm good, thanks", "not right now", "that's all"
+NOTHING = re.compile(r"\b(nothing|i don'?t need anything|i do not need anything|don'?t need anything|not right now|"
+                     r"not now|no thanks|no thank you|i'?m (good|fine|all set)|all set|that'?s all|that'?s it|"
+                     r"never ?mind)\b")
+# ... but not when they go on to ask for something, or ask about nothing ("why is there something rather than nothing?")
+NOT_NOTHING = re.compile(r"\b(but|tell me|can you|could you|would you|what|why|how|who|where|when|explain|"
+                         r"rather than|about nothing|out of nothing|nothing is)\b")
+
+
+def is_nothing(text: str) -> bool:
+    """A short answer that there's nothing she can do just now."""
+    t = " ".join(re.sub(r"[^a-z'\s]", " ", (text or "").lower()).split())
+    if not t or "?" in (text or "") or len(t.split()) > 8:
+        return False
+    if re.match(r"(is|are|was|were|does|do|did|can|could|will|would|should|isn't|aren't|doesn't)\b", t):
+        return False                                   # a question without its "?" ("is there nothing faster ...")
+    return bool(NOTHING.search(t)) and not NOT_NOTHING.search(t)
 
 
 class QuickResponder:
@@ -64,7 +91,7 @@ class QuickResponder:
         ]
 
     # warm replies (main.py: mood "warm" - the plain talking mouth for now; see piper_head/expression.py)
-    WARM_KINDS = ("greeting", "farewell", "chat")
+    WARM_KINDS = ("greeting", "farewell", "chat", "nothing")
 
     def match(self, text: str) -> str | None:
         """The local reply, or None. self.last_kind says which kind of reply it was."""
@@ -88,6 +115,12 @@ class QuickResponder:
         if any(q in t for q in ["what is the weather", "what's the weather", "current weather", "weather outside"]):
             self.last_kind = "weather"
             return f"Right now it's {get_local_weather()}."
+
+        # "Nothing right now" - she says so and the conversation ends (main.py)
+        if is_nothing(text):
+            self.last_kind = "nothing"
+            return random.choice(["Okay. I'll be here if you need me.", "Alright, just let me know.",
+                                  "Sounds good. I'm here when you need me."])
 
         # Whole-utterance routes (greetings, farewells, status) - these were defined but never
         # checked before, so "goodbye" went to the LLM and never ended the conversation

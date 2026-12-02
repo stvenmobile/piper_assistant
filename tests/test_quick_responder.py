@@ -42,3 +42,16 @@ def test_farewells_are_answered_locally(qr, text):
 ])
 def test_longer_requests_go_to_the_llm(qr, text):
     assert qr.match(text) is None
+
+
+@pytest.mark.parametrize("text", ["Nothing right now.", "I don't need anything right now", "Nothing, thanks Piper.",
+                                  "nothing", "No thanks, I'm good.", "Not right now", "That's all for now."])
+def test_nothing_right_now_is_answered_locally(qr, text):
+    assert qr.match(text) and qr.last_kind == "nothing"
+
+
+@pytest.mark.parametrize("text", ["Nothing, but tell me a joke", "Why is there something rather than nothing?",
+                                  "Tell me about nothing in physics", "Nothing much, how about you?",
+                                  "Is there nothing faster than light", "I need nothing more than a good explanation of how magnets work"])
+def test_nothing_in_a_real_question_goes_to_the_llm(qr, text):
+    assert qr.match(text) is None or qr.last_kind != "nothing"

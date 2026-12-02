@@ -9,8 +9,9 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.4.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
 History:
+    1.4.1  2026-12-01  "Nothing right now" (quick_responder kind "nothing") ends the conversation like goodbye.
     1.4.0  2026-12-01  Quiet by voice: "Piper, please go quiet" / "Piper, I have a question" (modes.py).
                        What she knows about herself, with her research brief, goes in the prompt (SelfModel).
     1.3.0  2026-12-01  The people Piper knows: every visit's conversation goes to piper-mind when she goes IDLE
@@ -432,8 +433,8 @@ def main():
                 talk(state, quick_reply, "warm" if warm else "neutral")
                 append_and_truncate_message(state, AIMessage(content=quick_reply))
                 
-                if any(k in user_text.lower() for k in ["goodbye", "bye", "see you"]):
-                    set_status(state, "IDLE")
+                if quick_responder.last_kind == "nothing" or any(k in user_text.lower() for k in ["goodbye", "bye", "see you"]):
+                    set_status(state, "IDLE")             # "nothing right now" ends it too
                     journal.log("STATE", "ENGAGED -> IDLE", "User issued dismissal.")
                     print("[State Transition] ENGAGED -> IDLE (Dismissed)")
                 elif any(k in user_text.lower() for k in ["shut down", "exit"]):
