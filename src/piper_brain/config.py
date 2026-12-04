@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.8.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.9.0 - created before 2026-11-24 (see git history), last modified 2026-12-02
 History:
+    1.9.0  2026-12-02  assistant.welcome_aloud, assistant.welcome_listen_minutes: the silent welcome back.
     1.8.0  2026-12-01  people.owner, people.self_questions_file, people.self_min_hours: Piper asks Steve about herself.
     1.7.0  2026-12-01  people section: the people Piper knows (conversations, the one question, the digest).
     1.6.0  2026-11-29  vision.transcript_file: the dialog persists across restarts.
@@ -40,6 +41,8 @@ DEFAULTS: dict = {
         "require_known_person": False,    # with vision: only help people Piper knows by name (the
                                           #   meet-a-person skill) - off while research has priority
         "welcome_back_minutes": 10,       # don't re-greet someone who was here this recently
+        "welcome_aloud": False,           # True: "Welcome back, Steve! How can I help?" - False: in silence,
+        "welcome_listen_minutes": 3,      #   the listening face for this long (no wake word needed)
     },
     "llm": {
         "provider": "ollama",

@@ -9,8 +9,10 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.4.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-02
 History:
+    1.5.0  2026-12-02  Silent welcome back: the listening face for assistant.welcome_listen_minutes, no words;
+                       "How can I help?" only after calendar reminders.
     1.4.1  2026-12-01  "Nothing right now" (quick_responder kind "nothing") ends the conversation like goodbye.
     1.4.0  2026-12-01  Quiet by voice: "Piper, please go quiet" / "Piper, I have a question" (modes.py).
                        What she knows about herself, with her research brief, goes in the prompt (SelfModel).
@@ -201,6 +203,7 @@ def main():
         print(f"[Piper]: {text}")
         talk(state, text, mood)
         set_status(state, "ENGAGED", mood)
+        state["timeout_s"] = None               # a real exchange: the normal listening window again
 
     def hear() -> str:
         text = listener.listen_command_window()
@@ -216,7 +219,9 @@ def main():
     meet = MeetPerson(skill_ctx,
                       welcome_back_s=60 * float(CONFIG["assistant"]["welcome_back_minutes"]),
                       required=bool(CONFIG["assistant"]["require_known_person"]),
-                      people=people, get_to_know=gtk)
+                      people=people, get_to_know=gtk,
+                      welcome_aloud=bool(CONFIG["assistant"]["welcome_aloud"]))
+    WELCOME_LISTEN_S = 60 * float(CONFIG["assistant"]["welcome_listen_minutes"])
     supervisor.people = people              # what she knows about the person goes in the prompt
     supervisor.self_model = SelfModel(people)   # ... and about herself, with her research brief
     threading.Thread(target=people.flush, daemon=True).start()   # conversations kept while piper-mind was away
@@ -253,7 +258,7 @@ def main():
         if due:
             text = " ".join(due)
             journal.log("CALENDAR", "Reminder", text)
-            say(text)
+            say(text + " How can I help?")
             state["last_interaction_time"] = time.time()        # they may answer ("thanks, Piper")
 
     def pause_research(user_text: str) -> bool:
@@ -276,8 +281,9 @@ def main():
             return True
         return False
 
-    def engage(name: str):
-        """Piper has just greeted / met `name`: listen for them without the wake word."""
+    def engage(name: str, silent: bool = False):
+        """Piper has just greeted / met `name`: listen for them without the wake word. A silent
+        welcome back listens for longer (welcome_listen_minutes) - the face shows it, no words."""
         nonlocal active_user
         active_user = name
         if research.start():                        # she'll likely be asked something: hold research
@@ -285,6 +291,9 @@ def main():
         set_status(state, "ENGAGED")
         expression.show(mode="smile", seconds=3.0)  # glad to see a known face
         state["last_interaction_time"] = time.time()
+        state["timeout_s"] = WELCOME_LISTEN_S if silent else None
+        if silent:
+            journal.log("PERSON", f"Silent welcome back {name}", f"listening {WELCOME_LISTEN_S:g}s")
 
     journal.log("SYSTEM", "Piper assistant runtime initialized.", f"Inactivity timeout: {ENGAGED_TIMEOUT_SECONDS:g}s | Memory window: {CONFIG['assistant']['max_conversation_turns']} turns | TTS: {CONFIG['audio']['tts_engine']}")
 
@@ -300,9 +309,11 @@ def main():
         try:
             # 1. Inactivity timeout check
             now = time.time()
-            if state["status"] == "ENGAGED" and (now - state["last_interaction_time"] > ENGAGED_TIMEOUT_SECONDS):
-                print(f"\n[State Transition] ENGAGED -> IDLE ({ENGAGED_TIMEOUT_SECONDS}s inactivity reached)")
-                journal.log("STATE", "ENGAGED -> IDLE", f"Inactivity window exceeded ({ENGAGED_TIMEOUT_SECONDS}s).")
+            timeout_s = state.get("timeout_s") or ENGAGED_TIMEOUT_SECONDS    # longer after a silent welcome
+            if state["status"] == "ENGAGED" and (now - state["last_interaction_time"] > timeout_s):
+                print(f"\n[State Transition] ENGAGED -> IDLE ({timeout_s:g}s inactivity reached)")
+                journal.log("STATE", "ENGAGED -> IDLE", f"Inactivity window exceeded ({timeout_s:g}s).")
+                state["timeout_s"] = None
                 set_status(state, "IDLE")
 
             # 1b. Calendar reminders (between turns; only when the owner is in view)
@@ -329,7 +340,7 @@ def main():
                 # someone new in view, or someone back? (meets / welcomes them - no wake word)
                 name = meet.on_idle()
                 if name:
-                    engage(name)
+                    engage(name, silent=meet.silent_welcome)
                     user_text = gtk.take_pending()          # asked her question, they asked one back
                     if not user_text:
                         continue
