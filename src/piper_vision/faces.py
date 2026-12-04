@@ -7,6 +7,14 @@ unit-tested. (recognizer.py turns a face into an embedding; this file decides wh
   * Identity    - per tracked person, a vote over the last few looks, so one bad frame
     can't turn Steve into a stranger (or a stranger into Steve).
   * usable_face - is this detection good enough to recognise / enrol from?
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-04
+History:
+    1.1.0  2026-12-04  A name sticks for the rest of a track: weak looks can no longer turn a
+                       recognised person into a stranger (only a new track starts as a stranger).
+                       Seen 2026-12-04: Steve's track drifted to "stranger" at 0.37 and Piper asked
+                       his name. Switching to a different name still works.
+    1.0.0  -           earlier work, unversioned (git history)
 """
 import json
 import re
@@ -100,7 +108,10 @@ class FaceLibrary:
 
 class Identity:
     """Votes over the last `window` looks at one tracked person.
-    verdict: None = not sure yet, UNKNOWN ("") = a stranger, otherwise their name."""
+    verdict: None = not sure yet, UNKNOWN ("") = a stranger, otherwise their name.
+    Once a track has a name it keeps it: the tracker has followed the same face throughout, so a
+    run of weak matches means bad light or a turned head, not a different person. (Enough votes
+    for a different name still switch it.)"""
 
     def __init__(self, window: int = 5, known_votes: int = 3, unknown_votes: int = 4):
         self.votes = deque(maxlen=window)
@@ -118,7 +129,7 @@ class Identity:
                 verdict = who
                 break
         else:
-            if counts[UNKNOWN] >= self.unknown_votes:
+            if counts[UNKNOWN] >= self.unknown_votes and not self.verdict:   # a name is never downgraded
                 verdict = UNKNOWN
         changed = verdict != self.verdict
         self.verdict = verdict

@@ -75,3 +75,17 @@ def test_usable_face_rejects_far_turned_and_doubtful_faces():
     assert not usable_face(face(nose_offset=0.4))  # turned away
     assert not usable_face(face(score=0.7))
     assert not usable_face(face()[:5])             # no landmarks
+
+
+def test_a_name_sticks_for_the_rest_of_the_track():
+    """2026-12-04: weak looks turned Steve's track into a stranger and Piper asked his name."""
+    ident = Identity()
+    for _ in range(3):
+        ident.add("Steve")
+    assert ident.verdict == "Steve"
+    for _ in range(5):                             # bad light / turned head: all misses
+        ident.add(None)
+    assert ident.verdict == "Steve"
+    for _ in range(3):                             # a different name with enough votes still wins
+        ident.add("Anna")
+    assert ident.verdict == "Anna"

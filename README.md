@@ -475,6 +475,7 @@ Recognition stays on the Jetson: face prints are stored locally in `faces/` (git
 - Someone who won't say is told they can say goodbye. After "goodbye" she leaves them alone until they walk away and come back.
 - Someone she knows gets "Welcome back, Steve! How can I help you today?", but not again if they were there in the last 10 minutes.
 - "Who am I?" and "forget me" also work.
+- If vision recognises the person while she is still asking their name, she stops ("Oh, it's you, Steve!"); "you already know me" makes her look again first. Once a track has a name, weak looks can't turn it into a stranger.
 - Without the vision service, she behaves as before.
 - Settings: `assistant.require_known_person`, `assistant.welcome_back_minutes`, and the `vision.recognize` / `match_threshold` / `enroll_*` keys.
 

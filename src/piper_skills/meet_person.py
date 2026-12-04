@@ -7,15 +7,25 @@ Meet a person: Piper only helps people she knows by name.
     works too), then asks them to look at her while vision stores a few looks at their face.
   * Someone who won't say is told they can say goodbye; after "goodbye" she leaves them be
     until they walk away and come back.
-  * Someone she knows gets "Welcome back, Steve!" (not again if they were here a few minutes ago).
+  * Someone she knows, back after an absence, is welcomed in silence: the listening face for a few
+    minutes (main.py), no "How can I help?" (welcome_aloud: True brings the spoken welcome back).
+    Not again if they were here a few minutes ago.
   * "Forget me" (or "forget everything about me") deletes their face prints AND everything she
     knows about them (piper-mind's people tables).
   * "What do you know about me?" - she says (the portrait piper-mind keeps).
   * With get_to_know (piper_skills/get_to_know.py), a first meeting and a welcome back after a real
     absence end with her one question for the visit, instead of "How can I help?".
+  * If vision recognises the person partway through asking their name, she stops asking ("Oh, it's
+    you, Steve!"). "You already know me" makes her look again before asking once more.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-12-04
 History:
+    1.3.0  2026-12-04  Recognised mid-meeting: every turn of meet() / confirm() checks whether vision now
+                       has a name for the track and stops asking (outcome RECOGNISED). "You already
+                       know me" / "you recognised me" looks again (up to LOOK_AGAIN_S) first.
+                       Seen 2026-12-04: vision went back to "Steve" but she kept asking his name.
+    1.2.0  2026-12-02  Silent welcome back (welcome_aloud False): no "How can I help?"; `silent_welcome` tells
+                       main.py to show the listening face for a few minutes. The one question is unchanged.
     1.1.0  2026-12-01  The one question per visit (get_to_know); "forget me" forgets what she knows too;
                        "what do you know about me?". First version block in this file.
 
@@ -24,6 +34,7 @@ as she did before she could see.
 """
 import random
 import re
+import time
 from datetime import date
 from pathlib import Path
 
@@ -31,7 +42,7 @@ from piper_skills import Context
 
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "profiles"
 
-MET, LEFT, GOODBYE, QUIET = "met", "left", "goodbye", "quiet"
+MET, LEFT, GOODBYE, QUIET, RECOGNISED = "met", "left", "goodbye", "quiet", "recognised"
 
 # Words that are never a name (fillers, answers, and what "I'm ..." is often followed by)
 NOT_NAMES = set("""
@@ -126,6 +137,13 @@ def is_what_do_you_know(text: str) -> bool:
                                "what have you learned about me", "tell me what you know about me"))
 
 
+def is_you_know_me(text: str) -> bool:
+    """ "You already know me", "you recognised me", "we've met" - look again before asking."""
+    return _has(_clean(text), ("you know me", "you already know", "you recognized me", "you recognised me",
+                               "you've met me", "youve met me", "we've met", "weve met", "we have met",
+                               "you met me", "you just saw me", "you know who i am"))
+
+
 def describe(name: str, ctx: dict) -> str:
     """What Piper says to "what do you know about me?" - from piper-mind's portrait / facts."""
     if ctx.get("portrait"):
@@ -152,10 +170,13 @@ class MeetPerson:
     MAX_SILENT = 3              # unanswered asks before Piper stops asking (until they speak)
     MAX_TRIES = 3               # misheard names before she asks for a spelling
     VERDICT_WAIT_S = 3.0
+    LOOK_AGAIN_S = 2.0          # "you already know me": how long to wait for vision to place them
 
     def __init__(self, ctx: Context, welcome_back_s: float = 600, required: bool = True,
-                 people=None, get_to_know=None):
+                 people=None, get_to_know=None, welcome_aloud: bool = False):
         self.ctx = ctx
+        self.welcome_aloud = welcome_aloud   # say "Welcome back ... How can I help?" (False: silent)
+        self.silent_welcome = False          # the last on_idle() welcome was a silent one
         self.people = people             # piper_brain.people_client.PeopleClient (or None)
         self.gtk = get_to_know           # piper_skills.get_to_know.GetToKnow (or None)
         self.welcome_back_s = welcome_back_s
@@ -179,6 +200,7 @@ class MeetPerson:
         if not p["present"] or p["who"] is None:
             return None
         track, who = p["track"], p["who"]
+        self.silent_welcome = False
         if who:                                             # someone she knows
             if track == self.greeted_track:
                 return None
@@ -194,6 +216,9 @@ class MeetPerson:
                 if res and res.get("goodbye"):
                     self.dismissed.add(track)
                     return None
+                return who
+            if not self.welcome_aloud:                      # a silent welcome: main.py shows she's listening
+                self.silent_welcome = True
                 return who
             self.ctx.say(random.choice([
                 f"Welcome back, {who}! How can I help you today?",
@@ -257,7 +282,7 @@ class MeetPerson:
     def _finish(self, track, result) -> str | None:
         outcome, name = result
         self.ctx.log("PERSON", f"Meeting track {track}: {outcome}", name or "")
-        if outcome == MET:
+        if outcome in (MET, RECOGNISED):
             self.greeted_track = track
             return name
         if outcome == GOODBYE:
@@ -265,6 +290,26 @@ class MeetPerson:
         elif outcome == QUIET:
             self.quiet.add(track)
         return None
+
+    def _recognised(self, track) -> str | None:
+        """The name vision now has for `track` (it can place someone partway through the meeting)."""
+        p = self.ctx.vision.who()
+        return p["who"] if p["present"] and p["track"] == track and p["who"] else None
+
+    def _look_again(self, track) -> str | None:
+        end = time.monotonic() + self.LOOK_AGAIN_S
+        while True:
+            name = self._recognised(track)
+            if name or time.monotonic() >= end:
+                return name
+            time.sleep(0.1)
+
+    def _oh_its_you(self, name: str) -> tuple[str, str]:
+        self.ctx.say(random.choice([
+            f"Oh, it's you, {name}! Sorry, I didn't get a good look at first.",
+            f"There you are, {name}! Sorry, I couldn't see you properly for a moment.",
+        ]), "warm")
+        return RECOGNISED, name
 
     def meet(self, track, first: str | None = None) -> tuple[str, str | None]:
         """Get a stranger's name, then their face. Returns (outcome, name)."""
@@ -281,10 +326,14 @@ class MeetPerson:
         while True:
             if not self.ctx.vision.still_here(track):
                 return LEFT, None
+            if known := self._recognised(track):
+                return self._oh_its_you(known)
             if text is None:
                 text = hear()
                 if not self.ctx.vision.still_here(track):
                     return LEFT, None
+                if known := self._recognised(track):
+                    return self._oh_its_you(known)
             if not text:
                 silent += 1
                 if silent >= self.MAX_SILENT:
@@ -294,9 +343,13 @@ class MeetPerson:
             elif is_goodbye(text):
                 say("Okay. Goodbye!", "neutral")
                 return GOODBYE, None
+            elif is_you_know_me(text):
+                if known := self._look_again(track):
+                    return self._oh_its_you(known)
+                say("Sorry, I can't place your face right now. Could you tell me your name?", "uncertain")
             elif name := extract_name(text):
                 outcome, name = self.confirm(track, name)
-                if outcome in (MET, LEFT):
+                if outcome in (MET, LEFT, RECOGNISED):
                     return outcome, name
                 tries += 1
                 say("Sorry about that. Could you spell your name for me?" if tries >= self.MAX_TRIES
@@ -312,14 +365,16 @@ class MeetPerson:
             text = None
 
     def confirm(self, track, name: str) -> tuple[str | None, str]:
-        """Check the name, then enrol the face. (MET / LEFT, name), or (None, name) if the name
-        was wrong."""
+        """Check the name, then enrol the face. (MET / LEFT / RECOGNISED, name), or (None, name) if
+        the name was wrong."""
         say, hear = self.ctx.say, self.ctx.hear
         for _ in range(3):
             say(f"{name}? Did I get that right?", "curious")
             answer = hear()
             if not self.ctx.vision.still_here(track):
                 return LEFT, name
+            if known := self._recognised(track):            # vision placed them meanwhile
+                return self._oh_its_you(known)
             if is_yes(answer):
                 break
             if not answer:

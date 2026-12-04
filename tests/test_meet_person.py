@@ -136,7 +136,7 @@ def test_stranger_asking_a_question_gets_asked_their_name():
 
 def test_welcomes_back_a_known_face_once():
     v = FakeVision(who="Steve")
-    skill, said = run(v, [], welcome_back_s=600)
+    skill, said = run(v, [], welcome_back_s=600, welcome_aloud=True)
     assert skill.on_idle() == "Steve" and "Steve" in said[0]   # first sighting
     assert skill.on_idle() is None                          # same visit
     v.p["track"] = 2; v.away["Steve"] = 2.0                 # looked away for a moment
@@ -205,3 +205,69 @@ def test_forget_me():
     v.p["who"] = ""
     said.clear()
     assert skill.on_idle() is None and said == []           # doesn't ask again straight away
+
+
+def test_silent_welcome_back_says_nothing():
+    """welcome_aloud False (the default since 2026-12-02): she knows who it is, says nothing, and
+    flags a silent welcome so main.py shows the listening face for a few minutes."""
+    v = FakeVision(who="Steve")
+    skill, said = run(v, [], welcome_back_s=600)
+    assert skill.on_idle() == "Steve" and skill.silent_welcome and said == []
+    assert skill.on_idle() is None                          # same visit
+    v.p["track"] = 2; v.away["Steve"] = 601                 # back after a while: silent again
+    assert skill.on_idle() == "Steve" and skill.silent_welcome and said == []
+
+
+def test_stops_asking_when_vision_recognises_them_midway():
+    """2026-12-04: vision went back to "Steve" but she kept asking his name."""
+    v = FakeVision()
+    replies = ["Hey"]
+    def hear():
+        v.p["who"] = "Steve"                                # placed while she was listening
+        return replies.pop(0) if replies else ""
+    skill, said = run(v, [])
+    skill.ctx.hear = hear
+    assert skill.on_idle() == "Steve"
+    assert "it's you, Steve" in said[-1] or "There you are, Steve" in said[-1]
+    assert v.enrolled == []
+    assert skill.on_idle() is None                          # greeted: not again this visit
+
+
+def test_recognised_during_the_name_check():
+    v = FakeVision()
+    replies = ["Steve"]
+    def hear():
+        if not replies:
+            v.p["who"] = "Steve"
+            return "Yes"
+        return replies.pop(0)
+    skill, said = run(v, [])
+    skill.ctx.hear = hear
+    assert skill.on_idle() == "Steve"
+    assert v.enrolled == [] and "Steve" in said[-1] and "Did I get that right" not in said[-1]
+
+
+def test_you_already_know_me_looks_again():
+    v = FakeVision()
+    skill, said = run(v, [])
+    skill.LOOK_AGAIN_S = 0.3
+    calls = []
+    real_who = v.who
+    def who():
+        calls.append(1)
+        if len(calls) > 4:                                  # vision places them while she looks again
+            v.p["who"] = "Steve"
+        return real_who()
+    v.who = who
+    skill.ctx.hear = lambda: "You already recognized me."
+    assert skill.on_idle() == "Steve"
+    assert v.enrolled == []
+
+
+def test_you_already_know_me_when_she_still_cant_tell():
+    v = FakeVision()
+    skill, said = run(v, ["You already know me", "Steve", "Yes"])
+    skill.LOOK_AGAIN_S = 0.0
+    assert skill.on_idle() == "Steve"
+    assert any("can't place your face" in s for s in said)
+    assert v.enrolled == [("Steve", 1)]
