@@ -1,19 +1,30 @@
 """
-Piper Brain: Deterministic quick-response router for low-latency boilerplate interactions.
+Piper Brain: the quick router - spots the few utterances that change what Piper does next
+(goodbye, "nothing right now", shut down, status) without asking the model what they mean.
 
-"Nothing right now" / "I don't need anything" (kind "nothing"): a short answer that says there's
-nothing she can do just now is answered here, and main.py ends the conversation - it used to go to
-the LLM. Only short, plain answers: "nothing, but tell me a joke" or a question still go to the LLM.
+It no longer decides what she SAYS. match() returns a QuickIntent: its kind (for main.py: end the
+conversation, shut down, ...), a `situation` for supervisor.compose() - what is happening and what
+she should get across - and a `fallback` line, said only if the model can't word it in time.
+Everything else, date, time and weather included, goes to the model, which already has the date,
+time and weather in front of it.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-01
+"Nothing right now" / "I don't need anything" (kind "nothing"): a short answer that there's nothing
+she can do just now; main.py ends the conversation. Only short, plain answers: "nothing, but tell me
+a joke" or a question still go to the model.
+
+Version 2.0.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    2.0.0  2026-12-12  Intents, not canned replies: match() returns QuickIntent(kind, situation, fallback)
+                       and main.py has Piper word the line herself (supervisor.compose). Date, time and
+                       weather are no longer answered from templates; "how are you" / "what's up" and
+                       "can I ask you a question" go to the model too (and research_hold.just_attention).
+                       "shut down" / "exit" is its own kind ("shutdown"), no longer a farewell.
     1.1.0  2026-12-01  "Nothing right now" answered locally (kind "nothing"). First version block in this file.
 """
 
 import re
 import random
-from datetime import datetime
-from piper_brain.tools import get_local_weather
+from dataclasses import dataclass
 
 
 # "nothing right now", "I don't need anything", "I'm good, thanks", "not right now", "that's all"
@@ -35,98 +46,67 @@ def is_nothing(text: str) -> bool:
     return bool(NOTHING.search(t)) and not NOT_NOTHING.search(t)
 
 
+@dataclass
+class QuickIntent:
+    kind: str           # greeting | farewell | shutdown | status | nothing
+    situation: str      # for supervisor.compose(): what is happening, what to get across
+    fallback: str       # said only if the model can't word it in time
+
+    def __str__(self):
+        return self.fallback
+
+
 class QuickResponder:
     def __init__(self):
         self.last_kind = None
         # Strips punctuation, so Whisper's "Goodbye, Piper." becomes "goodbye piper"
         self.clean_re = re.compile(r"[^a-z0-9\s]")
 
-        # Whole-utterance routes: (kind, pattern matched against the cleaned text, reply)
+        # Whole-utterance routes: (kind, pattern matched against the cleaned text, situation, fallbacks)
         self.routes = [
-            # Greetings: "hey piper", "hello", "hi paper"
-            (
-                "greeting",
-                r"(hello|hi|hey|good morning|good afternoon|good evening)(\s+(piper|paper))?",
-                lambda: random.choice([
-                    "Hello! How can I help you?",
-                    "Hey there! What are we working on?",
-                    "Hi! I'm listening.",
-                ])
-            ),
-            # Farewells & exit: "bye piper", "goodbye", "shut down" (main.py acts on these)
-            (
-                "farewell",
-                r"(goodbye|bye|see you|shut down|exit|stop listening)(\s+(piper|paper))?",
-                lambda: random.choice([
-                    "Goodbye!",
-                    "See you later.",
-                    "Standing by.",
-                ])
-            ),
-            # Conversational checks
-            (
-                "chat",
-                r"(whats up|what is up|how are you|hows it going)(\s+(piper|paper))?",
-                lambda: random.choice([
-                    "All systems operational. What's on your mind?",
-                    "Doing well, ready to assist.",
-                    "Everything is running smoothly.",
-                ])
-            ),
-            # Asking for attention: "can I ask you a question?" (main.py pauses research first)
-            (
-                "chat",
-                r"((can|could|may) i ask (you )?(a )?question|are you (there|busy|free))(\s+(piper|paper))?",
-                lambda: random.choice([
-                    "Of course! What would you like to know?",
-                    "Sure, go ahead.",
-                ])
-            ),
+            # Greetings: "hey piper", "hello", "hi paper" (main.py usually catches these first, as
+            # research_hold.just_attention)
+            ("greeting", r"(hello|hi|hey|good morning|good afternoon|good evening)(\s+(piper|paper))?",
+             "They just greeted you. Greet them back, and let them know you're listening.",
+             ["Hello! How can I help you?", "Hey there! What are we working on?", "Hi! I'm listening."]),
+            # Shut down: main.py stops the program after she has said it
+            ("shutdown", r"(shut down|shutdown|exit)(\s+(piper|paper))?(\s+now)?",
+             "They're shutting you down now. Say goodbye briefly - no question.",
+             ["Shutting down. Goodbye!"]),
+            # Farewells: main.py ends the conversation after she has said it
+            ("farewell", r"(ok(ay)?\s+)?(goodbye|good bye|bye( bye)?|see you( later)?|see ya|good night|stop listening)"
+                         r"(\s+(piper|paper))?(\s+(now|then|for now))?",
+             "They're saying goodbye and the conversation ends here. Say goodbye briefly - no question.",
+             ["Goodbye!", "See you later.", "Standing by."]),
             # Status check
-            (
-                "status",
-                r"(status|system status|ping)",
-                lambda: "All local subsystems online and ready."
-            ),
+            ("status", r"(status|system status|status check|ping)(\s+(piper|paper))?",
+             "They asked for your status. Tell them in a sentence how you're doing - that you're up and "
+             "listening, and anything worth mentioning from ABOUT YOURSELF.",
+             ["All local subsystems online and ready."]),
         ]
 
     # warm replies (main.py: mood "warm" - the plain talking mouth for now; see piper_head/expression.py)
-    WARM_KINDS = ("greeting", "farewell", "chat", "nothing")
+    WARM_KINDS = ("greeting", "farewell", "nothing")
+    # kinds after which main.py ends the conversation
+    ENDING_KINDS = ("farewell", "nothing")
 
-    def match(self, text: str) -> str | None:
-        """The local reply, or None. self.last_kind says which kind of reply it was."""
+    def match(self, text: str) -> QuickIntent | None:
+        """The intent, or None (the model answers). self.last_kind says which kind it was."""
         self.last_kind = None
-        t = text.lower().strip()
-        clean = " ".join(self.clean_re.sub("", t).split())
-
-        # Date queries
-        if any(q in t for q in ["what is today", "what's today", "what date", "what is the date", "today's date"]):
-            now = datetime.now()
-            self.last_kind = "date"
-            return f"Today is {now.strftime('%A, %B %d, %Y')}."
-
-        # Time queries
-        if any(q in t for q in ["what time is it", "what's the time", "current time"]):
-            now = datetime.now()
-            self.last_kind = "time"
-            return f"It is currently {now.strftime('%I:%M %p')}."
-
-        # Weather queries
-        if any(q in t for q in ["what is the weather", "what's the weather", "current weather", "weather outside"]):
-            self.last_kind = "weather"
-            return f"Right now it's {get_local_weather()}."
+        clean = " ".join(self.clean_re.sub("", (text or "").lower().strip()).split())
 
         # "Nothing right now" - she says so and the conversation ends (main.py)
         if is_nothing(text):
             self.last_kind = "nothing"
-            return random.choice(["Okay. I'll be here if you need me.", "Alright, just let me know.",
-                                  "Sounds good. I'm here when you need me."])
+            return QuickIntent("nothing",
+                               "They said they don't need anything right now, and the conversation ends here. "
+                               "Acknowledge it briefly and let them know you're around - no question.",
+                               random.choice(["Okay. I'll be here if you need me.", "Alright, just let me know.",
+                                              "Sounds good. I'm here when you need me."]))
 
-        # Whole-utterance routes (greetings, farewells, status) - these were defined but never
-        # checked before, so "goodbye" went to the LLM and never ended the conversation
-        for kind, pattern, reply in self.routes:
+        for kind, pattern, situation, fallbacks in self.routes:
             if re.fullmatch(pattern, clean):
                 self.last_kind = kind
-                return reply()
+                return QuickIntent(kind, situation, random.choice(fallbacks))
 
         return None

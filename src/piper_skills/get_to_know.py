@@ -20,8 +20,10 @@ request is handed back (`pending`) for Piper to answer as usual. Goodbye ends it
 A question may be about Piper herself (q["about"] == "self": only for Steve, alternating with his own,
 one a day - piper-mind decides); she thanks him differently and it is recorded as hers.
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-12
 History:
+    1.2.0  2026-12-12  Her own words (ctx.compose): the question in her phrasing (same meaning), a thank-you that
+                       reacts to the answer; the old lines are the fallbacks.
     1.1.0  2026-12-01  Questions about Piper herself (about == "self").
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
 """
@@ -95,19 +97,28 @@ class GetToKnow:
         if not q:
             return None
         self.asked_at[name.lower()] = self.clock()
-        self.ctx.say(q["text"], "curious")
+        about = "self" if q.get("about") == "self" else "person"
+        topic = "about you, Piper - something only they can tell you" if about == "self" else "about them"
+        self.ctx.say(self.ctx.compose(
+            f'Ask {name} your one question for this visit ({topic}), in your own words but keeping its meaning: '
+            f'"{q["text"]}". Just the question - "not now" is always a fine answer.',
+            q["text"], user=name), "curious")
         answer = self.ctx.hear() or ""
         kind = classify(answer)
         outcome = "answered" if kind == "answered" else "declined"
-        about = "self" if q.get("about") == "self" else "person"
         if kind == "answered":
-            self.ctx.say(random.choice(THANKS_SELF if about == "self" else THANKS), "warm")
+            self.ctx.say(self.ctx.compose(
+                f'{name} answered your question ("{q["text"]}") with: "{answer[:300]}". Thank them briefly, '
+                "reacting to what they said - no follow-up question.",
+                random.choice(THANKS_SELF if about == "self" else THANKS), user=name), "warm")
         elif kind == "declined" and answer:
-            self.ctx.say("No problem.", "neutral")
+            self.ctx.say(self.ctx.compose(f"{name} would rather not answer your question. Say that's fine, briefly.",
+                                          "No problem.", user=name), "neutral")
         elif kind == "request":
             self.pending = answer                    # answered as usual, straight after this
         elif kind == "goodbye":
-            self.ctx.say("Okay. Goodbye!", "neutral")
+            self.ctx.say(self.ctx.compose(f"{name} is saying goodbye instead of answering. Say goodbye briefly.",
+                                          "Okay. Goodbye!", user=name), "neutral")
         self.people.record_question(name, q["id"], outcome, answer if outcome == "answered" else "", about=about)
         self.ctx.log("PERSON", f"Asked {name}: {q['text']}", f"{kind}: {answer[:80]}")
         self.last = {"person": name, "id": q["id"], "text": q["text"],

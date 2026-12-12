@@ -18,8 +18,16 @@ Meet a person: Piper only helps people she knows by name.
   * If vision recognises the person partway through asking their name, she stops asking ("Oh, it's
     you, Steve!"). "You already know me" makes her look again before asking once more.
 
-Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-12-04
+  * Out of sight, she only asks someone to step into view when they asked her something (a question,
+    a request, or her name) and she needs to know who is asking - never just because she heard
+    talking. Someone she recognised in the last GRACE_S seconds is taken to be still the one asking.
+
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.4.0  2026-12-12  Her own words: every social line goes through ctx.compose (the old line is the
+                       fallback). Out of view: no more "I can hear you, but I can't see you" for talk that
+                       wasn't addressed to her (is_addressed); she asks to see them only when they asked her
+                       something, and not at all if she recognised them in the last GRACE_S seconds.
     1.3.0  2026-12-04  Recognised mid-meeting: every turn of meet() / confirm() checks whether vision now
                        has a name for the track and stops asking (outcome RECOGNISED). "You already
                        know me" / "you recognised me" looks again (up to LOOK_AGAIN_S) first.
@@ -154,6 +162,25 @@ def describe(name: str, ctx: dict) -> str:
     return f"Not much yet, {name}. We're still getting to know each other."
 
 
+# a question or a request for Piper (or her name): worth finding out who is asking
+_ADDRESSED_START = re.compile(
+    r"^(?:what|whats|what's|who|whos|who's|why|how|hows|how's|when|where|which|is|are|was|were|do|does|did|"
+    r"can|could|would|will|should|shall|may|tell|show|give|play|set|remind|turn|please|help|explain|find|"
+    r"look|check|read|start|stop|open|let's|lets)\b")
+_FILLER = re.compile(r"^(?:(?:hey|hi|ok|okay|so|um|uh|and|but|oh|well)[,.\s]+)+")
+
+
+def is_addressed(text: str) -> bool:
+    """Did they ask Piper something? A question, a request, or her name - not just talk she overheard
+    ("yeah, I'll grab it", "hello" to someone at the door)."""
+    raw = (text or "").strip().lower()
+    if not raw:
+        return False
+    if re.search(r"\b(piper|paper|hyper|viper)\b", raw) or "?" in raw:
+        return True
+    return bool(_ADDRESSED_START.match(_FILLER.sub("", raw)))
+
+
 def is_who_am_i(text: str) -> bool:
     return _has(_clean(text), ("who am i", "do you know me", "do you know who i am", "what's my name", "whats my name"))
 
@@ -171,6 +198,7 @@ class MeetPerson:
     MAX_TRIES = 3               # misheard names before she asks for a spelling
     VERDICT_WAIT_S = 3.0
     LOOK_AGAIN_S = 2.0          # "you already know me": how long to wait for vision to place them
+    GRACE_S = 20.0              # out of view: someone recognised this recently is taken to be still asking
 
     def __init__(self, ctx: Context, welcome_back_s: float = 600, required: bool = True,
                  people=None, get_to_know=None, welcome_aloud: bool = False):
@@ -184,6 +212,20 @@ class MeetPerson:
         self.dismissed: set = set()      # tracks that said goodbye (or asked to be forgotten)
         self.quiet: set = set()          # tracks that never answered - wait until they speak
         self.greeted_track = None        # the visit (track) Piper has already greeted / met
+        self.last_seen: tuple[str, float] | None = None   # (name, time.monotonic()) of the last known face
+
+    def _say(self, situation: str, fallback: str, mood: str = "neutral", user=None, must_include=None):
+        """Say it in her own words (ctx.compose); `fallback` if the model can't."""
+        self.ctx.say(self.ctx.compose(situation, fallback, user=user, must_include=must_include), mood)
+
+    def _seen(self, name: str | None):
+        if name:
+            self.last_seen = (name, time.monotonic())
+
+    def _recently_seen(self) -> str | None:
+        if self.last_seen and time.monotonic() - self.last_seen[1] <= self.GRACE_S:
+            return self.last_seen[0]
+        return None
 
     # --- when is the gate in force? ---------------------------------------------------------------
     def active(self) -> bool:
@@ -209,9 +251,13 @@ class MeetPerson:
             if away is not None and away < self.welcome_back_s:
                 return None                                 # looked away / stepped out briefly
             self.ctx.log("PERSON", f"Welcome back {who}", f"track {track}")
+            self._seen(who)
             q = self.gtk.due(who) if self.gtk else None
             if q:                                           # back after a while: her one question
-                self.ctx.say(random.choice([f"Welcome back, {who}!", f"Hi {who}, good to see you again!"]), "warm")
+                self._say(f"{who} has just come back after a while. Welcome them back by name, briefly - you'll "
+                          "ask them something right after, so don't ask how you can help.",
+                          random.choice([f"Welcome back, {who}!", f"Hi {who}, good to see you again!"]),
+                          "warm", user=who, must_include=who)
                 res = self.gtk.ask(who, q)
                 if res and res.get("goodbye"):
                     self.dismissed.add(track)
@@ -220,11 +266,13 @@ class MeetPerson:
             if not self.welcome_aloud:                      # a silent welcome: main.py shows she's listening
                 self.silent_welcome = True
                 return who
-            self.ctx.say(random.choice([
-                f"Welcome back, {who}! How can I help you today?",
-                f"Hi {who}, welcome back. What can I do for you?",
-                f"Good to see you again, {who}. How can I help?",
-            ]), "warm")
+            self._say(f"{who} has just come back after a while. Welcome them back by name and let them know "
+                      "you're there if they need anything.",
+                      random.choice([
+                          f"Welcome back, {who}! How can I help you today?",
+                          f"Hi {who}, welcome back. What can I do for you?",
+                          f"Good to see you again, {who}. How can I help?",
+                      ]), "warm", user=who, must_include=who)
             return who
         if track in self.dismissed or track in self.quiet:
             return None
@@ -237,18 +285,33 @@ class MeetPerson:
         if not self.active():
             return True, None
         p = self.ctx.vision.wait_for_verdict(self.VERDICT_WAIT_S)
-        if not p["present"]:
-            self.ctx.say("I can hear you, but I can't see you. Come where I can see your face.", "curious")
-            return False, None
-        if p["who"] is None:
-            self.ctx.say("Could you look at me for a moment, so I can see who you are?", "curious")
+        if not p["present"] or p["who"] is None:
+            # can't tell who is talking: only matters if they asked her something
+            if not is_addressed(text):
+                self.ctx.log("PERSON", "Heard talk, nobody in view - not for me", text[:80])
+                return False, None
+            recent = self._recently_seen()
+            if recent:                                      # just talking to them: still them
+                return True, recent
+            if not p["present"]:
+                self._say("Someone just asked you something, but you can't see their face, and you only help "
+                          "people you know. Ask them to step into your view so you can see who's asking.",
+                          "I'd like to help, but I can't see you. Could you step where I can see your face?",
+                          "curious")
+            else:
+                self._say("Someone just asked you something. You can see a face but haven't recognised it yet. "
+                          "Ask them to look at you for a moment so you can see who's asking.",
+                          "Could you look at me for a moment, so I can see who's asking?", "curious")
             return False, None
         if p["who"]:
             self.greeted_track = p["track"]
+            self._seen(p["who"])
             return True, p["who"]
         track = p["track"]
         if track in self.dismissed and not extract_name(text):
-            self.ctx.say("Sorry, I can only help people I know.", "neutral")
+            self._say("Someone you don't know, who earlier didn't want to give you their name, asked you "
+                      "something. Tell them kindly that you only help people you know.",
+                      "Sorry, I can only help people I know.", "neutral")
             return False, None
         self.dismissed.discard(track)
         self.quiet.discard(track)
@@ -258,7 +321,11 @@ class MeetPerson:
         """Requests about themselves from someone she knows: "forget me", "who am I?",
         "what do you know about me?"."""
         if name and self.people is not None and is_what_do_you_know(text):
-            self.ctx.say(describe(name, self.people.context(name)), "warm")
+            ctx = self.people.context(name) or {}
+            known = ctx.get("portrait") or "; ".join(ctx.get("facts") or []) or "almost nothing yet"
+            self._say(f"{name} asked what you know about them. Tell them in your own words, using only this "
+                      f"and nothing more: {known}. If it's little, say you're still getting to know each other.",
+                      describe(name, ctx), "warm", user=name)
             return True
         if not self.active() or not name:
             return False
@@ -274,7 +341,8 @@ class MeetPerson:
                 self.ctx.say("Sorry, something went wrong and I couldn't do that.", "concerned")
             return True
         if is_who_am_i(text):
-            self.ctx.say(f"You're {name}, of course!", "warm")
+            self._say(f"They asked who they are, or whether you know them. You do: it's {name}. Tell them, by name.",
+                      f"You're {name}, of course!", "warm", user=name, must_include=name)
             return True
         return False
 
@@ -284,6 +352,7 @@ class MeetPerson:
         self.ctx.log("PERSON", f"Meeting track {track}: {outcome}", name or "")
         if outcome in (MET, RECOGNISED):
             self.greeted_track = track
+            self._seen(name)
             return name
         if outcome == GOODBYE:
             self.dismissed.add(track)
@@ -305,20 +374,24 @@ class MeetPerson:
             time.sleep(0.1)
 
     def _oh_its_you(self, name: str) -> tuple[str, str]:
-        self.ctx.say(random.choice([
-            f"Oh, it's you, {name}! Sorry, I didn't get a good look at first.",
-            f"There you are, {name}! Sorry, I couldn't see you properly for a moment.",
-        ]), "warm")
+        self._say(f"While you were asking for a name, you recognised the person: it's {name}, whom you know. "
+                  "Say so, by name, with a light apology for not placing them at first.",
+                  random.choice([
+                      f"Oh, it's you, {name}! Sorry, I didn't get a good look at first.",
+                      f"There you are, {name}! Sorry, I couldn't see you properly for a moment.",
+                  ]), "warm", user=name, must_include=name)
         return RECOGNISED, name
 
     def meet(self, track, first: str | None = None) -> tuple[str, str | None]:
         """Get a stranger's name, then their face. Returns (outcome, name)."""
-        say, hear = self.ctx.say, self.ctx.hear
+        hear = self.ctx.hear
         if first is None:
-            say(random.choice([
-                "Hi there! I don't think we've met. What's your name?",
-                "Hello! I don't know you yet. What's your name?",
-            ]), "curious")
+            self._say("Someone you don't know has just come into view. Say hello, say you don't think you've met, "
+                      "and ask their name.",
+                      random.choice([
+                          "Hi there! I don't think we've met. What's your name?",
+                          "Hello! I don't know you yet. What's your name?",
+                      ]), "curious", must_include="name")
             text = None
         else:
             text = first                    # they spoke to Piper first - treat it as the reply
@@ -339,37 +412,53 @@ class MeetPerson:
                 if silent >= self.MAX_SILENT:
                     return QUIET, None
                 if silent == 1:
-                    say("Sorry, I didn't catch that. What's your name?", "curious")
+                    self._say("You asked someone new their name and didn't catch the answer. Ask again.",
+                              "Sorry, I didn't catch that. What's your name?", "curious", must_include="name")
             elif is_goodbye(text):
-                say("Okay. Goodbye!", "neutral")
+                self._say("The person you were meeting is saying goodbye without giving their name. "
+                          "Say goodbye briefly.", "Okay. Goodbye!", "neutral")
                 return GOODBYE, None
             elif is_you_know_me(text):
                 if known := self._look_again(track):
                     return self._oh_its_you(known)
-                say("Sorry, I can't place your face right now. Could you tell me your name?", "uncertain")
+                self._say("They say you already know them, but you can't place their face right now. "
+                          "Apologise and ask for their name.",
+                          "Sorry, I can't place your face right now. Could you tell me your name?",
+                          "uncertain", must_include="name")
             elif name := extract_name(text):
                 outcome, name = self.confirm(track, name)
                 if outcome in (MET, LEFT, RECOGNISED):
                     return outcome, name
                 tries += 1
-                say("Sorry about that. Could you spell your name for me?" if tries >= self.MAX_TRIES
-                    else "Sorry about that. What's your name?", "uncertain")
+                if tries >= self.MAX_TRIES:
+                    self._say("You've misheard their name several times. Apologise and ask them to spell it.",
+                              "Sorry about that. Could you spell your name for me?", "uncertain",
+                              must_include="spell")
+                else:
+                    self._say("You misheard their name. Apologise and ask for it again.",
+                              "Sorry about that. What's your name?", "uncertain", must_include="name")
             elif is_refusal(text):
-                say("That's okay. But I only help people I know by name. "
-                    "If you'd rather not tell me, just say goodbye.", "neutral")
+                self._say("The person would rather not tell you their name. Say that's okay, but you only help "
+                          "people you know by name, and if they'd rather not say, they can just say goodbye.",
+                          "That's okay. But I only help people I know by name. "
+                          "If you'd rather not tell me, just say goodbye.", "neutral", must_include="goodbye")
             else:
-                say(random.choice([
-                    "I'd love to help, but first I need to know who you are. What's your name?",
-                    "Before I can help, I need your name. What should I call you?",
-                ]), "curious")
+                self._say("Someone you don't know asked you something before telling you their name. Explain "
+                          "that you need to know who they are first, and ask their name.",
+                          random.choice([
+                              "I'd love to help, but first I need to know who you are. What's your name?",
+                              "Before I can help, I need your name. What should I call you?",
+                          ]), "curious", must_include="name")
             text = None
 
     def confirm(self, track, name: str) -> tuple[str | None, str]:
         """Check the name, then enrol the face. (MET / LEFT / RECOGNISED, name), or (None, name) if
         the name was wrong."""
-        say, hear = self.ctx.say, self.ctx.hear
+        hear = self.ctx.hear
         for _ in range(3):
-            say(f"{name}? Did I get that right?", "curious")
+            self._say(f"You think the person told you their name is {name}. Check with them that you heard it "
+                      "right - a short yes-or-no question with the name in it.",
+                      f"{name}? Did I get that right?", "curious", must_include=name)
             answer = hear()
             if not self.ctx.vision.still_here(track):
                 return LEFT, name
@@ -391,8 +480,10 @@ class MeetPerson:
         return self.enrol(track, name), name
 
     def enrol(self, track, name: str) -> str:
-        say = self.ctx.say
-        say(f"Nice to meet you, {name}! Look at me for a moment while I memorize your face.", "warm")
+        self._say(f"The person's name is {name}. Say it's nice to meet them, and ask them to look at you for a "
+                  "moment while you memorise their face.",
+                  f"Nice to meet you, {name}! Look at me for a moment while I memorize your face.", "warm",
+                  must_include=name)
         for attempt in range(2):
             result = self.ctx.vision.enroll(name, track)
             if result.get("t") == "ENROLLED":
@@ -400,19 +491,27 @@ class MeetPerson:
                 self.ctx.log("PERSON", f"Met {name}", f"{result.get('looks')} looks stored")
                 q = self.gtk.due(name) if self.gtk else None
                 if q:                                       # a first meeting: her first question
-                    say(f"Got it. I'll remember you, {name}.", "warm")
+                    self._say(f"You've just memorised {name}'s face. Tell them you'll remember them - you'll ask "
+                              "them something right after, so don't ask how you can help.",
+                              f"Got it. I'll remember you, {name}.", "warm", user=name)
                     self.gtk.ask(name, q)
                 else:
-                    say(f"Got it. I'll remember you, {name}. How can I help you today?", "warm")
+                    self._say(f"You've just memorised {name}'s face. Tell them you'll remember them, and ask how "
+                              "you can help.",
+                              f"Got it. I'll remember you, {name}. How can I help you today?", "warm", user=name)
                 return MET
             reason = result.get("reason")
             self.ctx.log("PERSON", f"Enrolling {name} failed", reason)
             if reason in ("lost", "not here"):
                 return LEFT
             if reason == "no good look" and attempt == 0:
-                say("I couldn't get a clear look. Could you face me and hold still?", "uncertain")
+                self._say("You couldn't get a clear look at their face. Ask them to face you and hold still.",
+                          "I couldn't get a clear look. Could you face me and hold still?", "uncertain")
                 continue
             break
         ensure_profile(name)
-        say(f"I couldn't quite get your face, but that's okay, {name}. How can I help you?", "neutral")
+        self._say(f"You couldn't get a good look at {name}'s face, but you have their name and that's fine for "
+                  "now. Say so, and ask how you can help.",
+                  f"I couldn't quite get your face, but that's okay, {name}. How can I help you?", "neutral",
+                  user=name)
         return MET

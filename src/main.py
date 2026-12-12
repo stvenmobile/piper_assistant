@@ -9,8 +9,13 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-02
+Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.6.0  2026-12-12  Her own words: what she says is worded by the model (supervisor.compose) - greetings,
+                       goodbyes, "I'm listening", going quiet, reminders, the skills' lines - with the old
+                       line only as the fallback. The quick router only spots intents (goodbye, nothing,
+                       shut down, status); date, time and weather go to the model. Composing waits while
+                       research holds the GPU (the fallback is said instead), so it never evicts research.
     1.5.0  2026-12-02  Silent welcome back: the listening face for assistant.welcome_listen_minutes, no words;
                        "How can I help?" only after calendar reminders.
     1.4.1  2026-12-01  "Nothing right now" (quick_responder kind "nothing") ends the conversation like goodbye.
@@ -169,8 +174,10 @@ def main():
     listener = PiperListener()
     quick_responder = QuickResponder()
     supervisor = PiperSupervisor()
+    # her own lines need the chat model: not while research has the GPU (a held research has let go of it)
+    supervisor.compose_ready = lambda: research.held or not research.active()
     journal = ActivityJournal()
-    
+
     state: AgentState = create_initial_state()
     set_status(state, "IDLE")
     expression.start()
@@ -180,6 +187,11 @@ def main():
     vision = VisionClient()
     active_user = None
     quiet = False                         # "Piper, please go quiet" until "Piper, I have a question"
+
+    def line(situation: str, fallback: str, must_include: str | None = None) -> str:
+        """What she says in this moment, in her own words (the fallback if the model can't word it in time)."""
+        return supervisor.compose(situation, fallback, user=active_user, history=state["messages"],
+                                  must_include=must_include)
 
     # everything Piper hears goes to the preview page's dialog, under the name of whoever is in view
     def heard_by_name() -> str:
@@ -212,7 +224,9 @@ def main():
             print(f"[User]: {text}")
         return text
 
-    skill_ctx = Context(say=say, hear=hear, vision=vision, log=journal.log)
+    skill_ctx = Context(say=say, hear=hear, vision=vision, log=journal.log,
+                        compose=lambda situation, fallback, user=None, must_include=None: supervisor.compose(
+                            situation, fallback, user=user or active_user, must_include=must_include))
     pcfg = CONFIG["people"]
     gtk = GetToKnow(skill_ctx, people, ask_min_hours=float(pcfg["ask_min_hours"]),
                     enabled=bool(pcfg["enabled"] and pcfg["ask_question"]), on_asked=conversation.note_question)
@@ -258,7 +272,9 @@ def main():
         if due:
             text = " ".join(due)
             journal.log("CALENDAR", "Reminder", text)
-            say(text + " How can I help?")
+            say(line(f"These calendar reminders are due now: {text} Tell {cal_cfg['owner']} in your own words, "
+                     "keeping every event name, day and time exactly as given, then ask if they need anything.",
+                     text + " How can I help?"))
             state["last_interaction_time"] = time.time()        # they may answer ("thanks, Piper")
 
     def pause_research(user_text: str) -> bool:
@@ -273,11 +289,13 @@ def main():
             return False
         journal.log("RESEARCH", "Held for a conversation")
         expression.research_notice(True)
+        # fixed on purpose: the research model has the GPU, so wording this would take longer than the pause
         say("Sure, give me a second to pause my research.")
         research.wait_ready()
         expression.research_notice(False)
         if just_attention(user_text):
-            say("OK, I'm ready. How can I help?", "warm")
+            say(line("You've just paused your research so you can talk. Tell them you're ready and listening.",
+                     "OK, I'm ready. How can I help?"), "warm")
             return True
         return False
 
@@ -302,8 +320,10 @@ def main():
 
     # the greeting moves the mouth too (it bypassed set_status, so the mouth stayed dark); then back
     # to IDLE (dark), since nobody is talking to her yet
-    talk(state, "Piper assistant is online and ready.", "warm")
+    talk(state, line("You've just started up and are ready to listen. Say so in a few words - nobody in "
+                     "particular is in front of you.", "Piper assistant is online and ready."), "warm")
     set_status(state, "IDLE")
+    farewell_said = False                       # a voice "shut down" already said goodbye
 
     while running:
         try:
@@ -332,7 +352,8 @@ def main():
                 set_status(state, "ENGAGED")
                 state["last_interaction_time"] = time.time()
                 pause_research("")
-                say("I'm here. What's your question?", "warm")
+                say(line("You'd been asked to stay quiet, and now someone says they have a question. Tell them "
+                         "you're back and listening.", "I'm here. What's your question?"), "warm")
                 state["last_interaction_time"] = time.time()
                 continue
 
@@ -382,7 +403,10 @@ def main():
                 print(f"\n[User]: {user_text}   (just her attention - listening for the question)")
                 rest = listener._strip_wake_word(user_text)
                 if rest:                                    # "can I ask you a question?", "good evening"
-                    say("Sure, go ahead." if re.search(r"question|minute|second|moment", rest, re.I) else "Yes?", "warm")
+                    say(line(f'They want your attention ("{rest}") and are about to ask you something. Let them '
+                             "know you're listening, in a few words - don't answer anything yet.",
+                             "Sure, go ahead." if re.search(r"question|minute|second|moment", rest, re.I)
+                             else "Yes?"), "warm")
                 state["last_interaction_time"] = time.time()
                 continue
 
@@ -390,7 +414,10 @@ def main():
 
             # 2a. "Piper, please go quiet": anyone may ask
             if is_go_quiet(user_text):
-                say("Okay, I'll be quiet. Just say: Piper, I have a question.", "neutral")
+                say(line('You\'ve been asked to go quiet. Agree briefly, and tell them that to bring you back they '
+                         'just say exactly: "Piper, I have a question".',
+                         "Okay, I'll be quiet. Just say: Piper, I have a question.",
+                         must_include="Piper, I have a question"), "neutral")
                 quiet = True
                 journal.log("STATE", "-> QUIET", f"'{user_text}'")
                 print("[State Transition] -> QUIET (asked to go quiet)")
@@ -434,22 +461,26 @@ def main():
 
             append_and_truncate_message(state, HumanMessage(content=user_text))
 
-            # 3. Fast-Path Local Intent Check
-            quick_reply = quick_responder.match(user_text)
-            if quick_reply:
-                print(f"[Piper (Local)]: {quick_reply}")
-                journal.log("INTENT_LOCAL", f"Matched '{user_text}'", f"Replied: '{quick_reply}'")
+            # 3. Intents that change what happens next (goodbye, nothing, shut down, status): the router
+            #    spots them, she words the reply herself
+            intent = quick_responder.match(user_text)
+            if intent:
+                set_status(state, "PROCESSING")
+                quick_reply = line(intent.situation, intent.fallback)
+                print(f"[Piper ({intent.kind})]: {quick_reply}")
+                journal.log("INTENT_LOCAL", f"Matched '{user_text}' ({intent.kind})", f"Replied: '{quick_reply}'")
 
-                warm = quick_responder.last_kind in QuickResponder.WARM_KINDS
+                warm = intent.kind in QuickResponder.WARM_KINDS
                 talk(state, quick_reply, "warm" if warm else "neutral")
                 append_and_truncate_message(state, AIMessage(content=quick_reply))
-                
-                if quick_responder.last_kind == "nothing" or any(k in user_text.lower() for k in ["goodbye", "bye", "see you"]):
-                    set_status(state, "IDLE")             # "nothing right now" ends it too
+
+                if intent.kind in QuickResponder.ENDING_KINDS:
+                    set_status(state, "IDLE")             # goodbye, and "nothing right now"
                     journal.log("STATE", "ENGAGED -> IDLE", "User issued dismissal.")
                     print("[State Transition] ENGAGED -> IDLE (Dismissed)")
-                elif any(k in user_text.lower() for k in ["shut down", "exit"]):
+                elif intent.kind == "shutdown":
                     journal.log("SHUTDOWN", "Voice shutdown issued.")
+                    farewell_said = True
                     running = False
                     break
                 else:
@@ -460,7 +491,9 @@ def main():
             # 3b. "Piper, think carefully: ..." -> the research model, thinking (slower, better reasoned)
             deep_q = deep_think.question(user_text)
             if deep_q:
-                say("Let me think about that carefully.")
+                say(line("They asked you to think carefully about their question. Tell them briefly you'll think "
+                         "it over - it takes a little while. Don't answer it yet.",
+                         "Let me think about that carefully."))
                 set_status(state, "PROCESSING")
                 journal.log("INTENT_DEEP", f"Thinking carefully about '{deep_q}'")
                 t_deep = time.time()
@@ -515,7 +548,8 @@ def main():
     print("--- Shutting Down Piper Assistant ---")
     journal.log("SYSTEM", "Piper assistant terminated.")
     research.release()
-    speaker.speak("Goodbye.")
+    if not farewell_said:                       # stopped from the keyboard: say goodbye once
+        speaker.speak(line("You're being shut down now. Say goodbye in a few words.", "Goodbye."))
     sys.exit(0)
 
 if __name__ == "__main__":

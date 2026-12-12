@@ -1,8 +1,13 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.4.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.5.0  2026-12-12  compose(): Piper words her own short lines (greetings, goodbyes, "I'm listening", the
+                       skills' lines) from the same context as her replies, warmer temperature, avoiding her
+                       recent lines; the old canned line is only the fallback (LLM down, slow, or not loaded).
+                       The goodbye check needs the whole utterance to be a goodbye: "tell me about exit polls"
+                       or "how do you say bye in French?" were answered "Goodbye Steve. Standing by."
     1.4.1  2026-12-01  The person's profile is labelled as theirs, not her research: asked what she'd been researching,
                        she presented Steve's profile's focus areas ("geometric interpretability") as her own.
     1.4.0  2026-12-01  ABOUT YOURSELF (self.self_model, a SelfModel set by main.py): her body, models, schedule,
@@ -20,6 +25,8 @@ import os
 import sys
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
 
 # Ensure src/ directory is on sys.path for direct script execution
@@ -43,7 +50,22 @@ JOURNAL_FILE = WORKSPACE_DIR / "daily_journal.md"
 SYSTEM_DNA_FILE = WORKSPACE_DIR / "system_dna.md"
 
 WAKE_PATTERNS = [r"\bhi\s+piper\b", r"\bhey\s+piper\b", r"\bhello\s+piper\b", r"\bpaper\b"]
-DISMISS_PATTERNS = [r"\bbye\s+piper\b", r"\bgoodbye\s+piper\b", r"\bbye\b", r"\bgoodbye\b", r"\bshut\s+down\b", r"\bexit\b"]
+# The whole utterance must be a goodbye ("Goodbye, Piper.", "OK bye", "shut down") - these used to match
+# anywhere, so "tell me about exit polls" ended the conversation
+DISMISS_RE = re.compile(r"(?:ok(?:ay)?\s+|alright\s+|well\s+)?(?:good ?bye|bye(?: bye)?|see you(?: later)?|see ya|"
+                        r"good night|shut down|exit|stop listening)(?:\s+(?:piper|paper))?(?:\s+(?:now|then|for now))?")
+
+
+def is_dismissal(text: str) -> bool:
+    return bool(DISMISS_RE.fullmatch(" ".join(re.sub(r"[^a-z\s]", " ", (text or "").lower()).split())))
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9\s]", " ", (text or "").lower()).split())
+
+
+# compose() runs the model here, so a slow call can be abandoned (the canned line is said instead)
+_COMPOSE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="compose")
 
 
 class PiperBrainState(TypedDict):
@@ -127,19 +149,14 @@ class PiperSupervisor:
     def __init__(self):
         llm_cfg = CONFIG["llm"]
         print(f"[Supervisor] Connecting to ChatOllama ({llm_cfg['model']}) at {llm_cfg['base_url']}...")
-        kw = dict(
-            model=llm_cfg["model"],
-            temperature=llm_cfg.get("temperature", 0.4),
-            base_url=llm_cfg["base_url"],
-            keep_alive=llm_cfg.get("keep_alive", "2h"),   # Ollama unloads idle models after 5 min,
-                                                          #   and reloading took ~80 s on the PC
-            num_predict=llm_cfg.get("reply_max_tokens", 160),   # spoken replies stay short (and fast)
-        )
-        try:                                              # qwen3 thinks by default: off for conversation
-            self.llm = ChatOllama(**kw, reasoning=bool(llm_cfg.get("think", False)))
-        except Exception:                                 # an older langchain-ollama without `reasoning`
-            print("[Supervisor] langchain-ollama can't turn thinking off - upgrade it (pip install -U langchain-ollama)")
-            self.llm = ChatOllama(**kw)
+        self.llm = self._make_llm(llm_cfg, llm_cfg.get("temperature", 0.4), llm_cfg.get("reply_max_tokens", 160))
+        # her own short lines: the same model (no reload), a warmer temperature so they don't repeat
+        self.social_llm = self._make_llm(llm_cfg, llm_cfg.get("social_temperature", 0.8),
+                                         llm_cfg.get("compose_max_tokens", 80))
+        self.compose_timeout_s = float(llm_cfg.get("compose_timeout_s", 6.0))
+        self.compose_ready = None             # () -> bool: is the chat model free to use? (main.py sets it;
+                                              #   while research holds the GPU, compose() uses the fallback)
+        self.recent = deque(maxlen=8)         # her last few composed lines, so she doesn't repeat herself
         self.max_sentences = llm_cfg.get("reply_max_sentences", 3)
         self.system_prompt = SystemMessage(content=load_system_prompt())
         self.agenda = None                    # () -> the calendar agenda text (main.py sets it), or None
@@ -150,6 +167,22 @@ class PiperSupervisor:
         # while the model was still loading crashed Piper ('PiperSupervisor' has no attribute 'graph')
         self.graph = self._build_graph()
         threading.Thread(target=self._warm_up, daemon=True).start()
+
+    @staticmethod
+    def _make_llm(llm_cfg: dict, temperature: float, num_predict: int):
+        kw = dict(
+            model=llm_cfg["model"],
+            temperature=temperature,
+            base_url=llm_cfg["base_url"],
+            keep_alive=llm_cfg.get("keep_alive", "2h"),   # Ollama unloads idle models after 5 min,
+                                                          #   and reloading took ~80 s on the PC
+            num_predict=num_predict,                      # spoken replies stay short (and fast)
+        )
+        try:                                              # qwen3 thinks by default: off for conversation
+            return ChatOllama(**kw, reasoning=bool(llm_cfg.get("think", False)))
+        except Exception:                                 # an older langchain-ollama without `reasoning`
+            print("[Supervisor] langchain-ollama can't turn thinking off - upgrade it (pip install -U langchain-ollama)")
+            return ChatOllama(**kw)
 
     def _warm_up(self):
         """Load the model on the Ollama server in the background, so the first question after
@@ -165,9 +198,12 @@ class PiperSupervisor:
         text = (state.get("input_text") or "").strip()
         current_mode = state.get("mode", "ALONE")
 
-        if current_mode == "ENGAGED" and any(re.search(p, text, re.IGNORECASE) for p in DISMISS_PATTERNS):
+        if current_mode == "ENGAGED" and is_dismissal(text):
+            user = state.get("active_user")
             state["mode"] = "ALONE"
-            state["output_text"] = f"Goodbye {state.get('active_user', '')}. Standing by."
+            state["output_text"] = self.compose(
+                "They're saying goodbye and the conversation ends here. Say goodbye briefly - no question.",
+                f"Goodbye {user or ''}. Standing by.".replace("  ", " "), user=user, history=state.get("messages"))
             state["active_user"] = None
             state["user_context"] = ""
             return state
@@ -190,17 +226,18 @@ class PiperSupervisor:
         if match:
             state["active_user"] = match.group(1).capitalize()
 
-        user = state.get("active_user")
-        if user:
-            profile_path = PROFILES_DIR / f"{user.lower()}.md"
-            if profile_path.exists():
-                state["user_context"] = profile_path.read_text(encoding="utf-8")
-            else:
-                state["user_context"] = f"Collaborator: {user}"
-        else:
-            state["user_context"] = ""
-
+        state["user_context"] = self._profile(state.get("active_user"))
         return state
+
+    @staticmethod
+    def _profile(user) -> str:
+        """The hand-written profile for `user` (profiles/<name>.md), or a one-line stand-in."""
+        if not user:
+            return ""
+        profile_path = PROFILES_DIR / f"{user.lower()}.md"
+        if profile_path.exists():
+            return profile_path.read_text(encoding="utf-8")
+        return f"Collaborator: {user}"
 
     def execute_engaged_node(self, state: PiperBrainState) -> PiperBrainState:
         text = (state.get("input_text") or "").strip()
@@ -217,40 +254,7 @@ class PiperSupervisor:
         if not (isinstance(last, HumanMessage) and last.content == text):
             state["messages"].append(HumanMessage(content=text))
 
-        current_time_str = get_current_datetime_str()
-        weather_summary = get_local_weather()          # cached for weather.cache_minutes
-        location = CONFIG["weather"]["location"].replace(",", ", ")
-
-        temporal_context = (
-            f"\n\nENVIRONMENT CONTEXT:\n"
-            f"- Current Date & Time: {current_time_str}\n"
-            f"- Location: {location}\n"
-            f"- Local Weather: {weather_summary}\n"
-        )
-
-        context_prompt = self.system_prompt.content + temporal_context
-        agenda = self._agenda_for(state.get("active_user"))
-        if agenda:
-            context_prompt += (
-                f"\n\nCALENDAR ({self.agenda_owner}'s Google Calendar, local times):\n{agenda}\n"
-                "Answer calendar questions only from this list. Never invent, move or guess events; "
-                "if a day isn't listed, say you can only see the next week."
-            )
-        if state.get("user_context"):
-            who = state.get("active_user") or "the person you're talking to"
-            context_prompt += (f"\n\nABOUT {who.upper()} - the person you're talking to (THEIR interests and work, "
-                               f"never your own research):\n{state['user_context']}")
-        if self.self_model is not None:
-            try:
-                context_prompt += self.self_model.text()
-            except Exception as e:                        # never let it stop a reply
-                print(f"[Supervisor] Self context failed: {e}")
-        user = state.get("active_user")
-        if user and self.people is not None:
-            try:
-                context_prompt += known_person_text(user, self.people.context(user))
-            except Exception as e:                        # never let it stop a reply
-                print(f"[Supervisor] People context failed: {e}")
+        context_prompt = self._context_prompt(state.get("active_user"), state.get("user_context"))
 
         max_turns = CONFIG["assistant"].get("max_conversation_turns", 8)
         history_window = state["messages"][-max_turns:]
@@ -268,6 +272,91 @@ class PiperSupervisor:
 
         state["messages"] = state["messages"][-max_turns:]
         return state
+
+    def _context_prompt(self, user, user_context: str = "") -> str:
+        """The system prompt with everything Piper knows right now: time, weather, the calendar (for its
+        owner), the person she's talking to, herself."""
+        current_time_str = get_current_datetime_str()
+        weather_summary = get_local_weather()          # cached for weather.cache_minutes
+        location = CONFIG["weather"]["location"].replace(",", ", ")
+
+        temporal_context = (
+            f"\n\nENVIRONMENT CONTEXT:\n"
+            f"- Current Date & Time: {current_time_str}\n"
+            f"- Location: {location}\n"
+            f"- Local Weather: {weather_summary}\n"
+        )
+
+        context_prompt = self.system_prompt.content + temporal_context
+        agenda = self._agenda_for(user)
+        if agenda:
+            context_prompt += (
+                f"\n\nCALENDAR ({self.agenda_owner}'s Google Calendar, local times):\n{agenda}\n"
+                "Answer calendar questions only from this list. Never invent, move or guess events; "
+                "if a day isn't listed, say you can only see the next week."
+            )
+        if user_context:
+            who = user or "the person you're talking to"
+            context_prompt += (f"\n\nABOUT {who.upper()} - the person you're talking to (THEIR interests and work, "
+                               f"never your own research):\n{user_context}")
+        if self.self_model is not None:
+            try:
+                context_prompt += self.self_model.text()
+            except Exception as e:                        # never let it stop a reply
+                print(f"[Supervisor] Self context failed: {e}")
+        if user and self.people is not None:
+            try:
+                context_prompt += known_person_text(user, self.people.context(user))
+            except Exception as e:                        # never let it stop a reply
+                print(f"[Supervisor] People context failed: {e}")
+
+        return context_prompt
+
+    # ---- her own short lines -----------------------------------------------------------------------
+    def compose(self, situation: str, fallback: str, user=None, history=None, must_include: str | None = None) -> str:
+        """A short line in Piper's own words for `situation` (what is happening and what she should get
+        across), from the same context as her replies. `fallback` is said instead when the model is
+        slow, unreachable or busy with research, or when the line leaves out `must_include` (words the
+        person needs to hear exactly, e.g. "Piper, I have a question"). Never raises."""
+        text = None
+        ready = True
+        if self.compose_ready is not None:
+            try:
+                ready = bool(self.compose_ready())
+            except Exception:
+                ready = False
+        if ready:
+            t0 = time.time()
+            future = _COMPOSE_POOL.submit(self._compose_now, situation, user, list(history or []))
+            try:
+                text = future.result(timeout=self.compose_timeout_s)
+            except FuturesTimeout:
+                print(f"[Supervisor] compose: no line after {self.compose_timeout_s:g} s - using the fallback")
+            except Exception as e:
+                print(f"[Supervisor] compose failed: {e}")
+            else:
+                print(f"[Supervisor] composed in {time.time() - t0:.1f} s")
+        if text and must_include and _norm(must_include) not in _norm(text):
+            print(f"[Supervisor] compose: left out \"{must_include}\" - using the fallback")
+            text = None
+        line = text or fallback
+        self.recent.append(line)
+        return line
+
+    def _compose_now(self, situation: str, user, history: list) -> str | None:
+        recent = "\n".join(f'- "{r}"' for r in self.recent) or "- (none yet)"
+        prompt = (self._context_prompt(user, self._profile(user))
+                  + "\n\nWHAT TO SAY NOW (a note from your own runtime - nobody said this to you):\n"
+                  + situation
+                  + "\nSay it as yourself, in your own words, fitting this moment: one or two short spoken "
+                    "sentences, no lists. Don't reuse or start like any of your recent lines:\n" + recent)
+        max_turns = CONFIG["assistant"].get("max_conversation_turns", 8)
+        msgs = [m for m in history[-max_turns:] if isinstance(m, (HumanMessage, AIMessage))]
+        if not msgs or not isinstance(msgs[-1], HumanMessage):
+            msgs.append(HumanMessage(content="(Your turn to speak.)"))
+        response = self.social_llm.invoke([SystemMessage(content=prompt)] + msgs)
+        line = spoken_reply(response.content, 2).strip().strip('"').strip()
+        return line or None
 
     def _agenda_for(self, user) -> str:
         """The agenda, but only for the calendar's owner (a visitor doesn't get Steve's appointments)."""

@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.9.0 - created before 2026-11-24 (see git history), last modified 2026-12-02
+Version 1.10.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.10.0 2026-12-12  llm.social_temperature, llm.compose_max_tokens, llm.compose_timeout_s: her own short lines.
     1.9.0  2026-12-02  assistant.welcome_aloud, assistant.welcome_listen_minutes: the silent welcome back.
     1.8.0  2026-12-01  people.owner, people.self_questions_file, people.self_min_hours: Piper asks Steve about herself.
     1.7.0  2026-12-01  people section: the people Piper knows (conversations, the one question, the digest).
@@ -56,6 +57,11 @@ DEFAULTS: dict = {
         # numbered lists and all. A hard cap on what it may generate, then the first few sentences.
         "reply_max_tokens": 160,
         "reply_max_sentences": 3,
+        # her own short lines (supervisor.compose: greetings, goodbyes, the skills' lines): warmer, so
+        # they don't come out the same each time; past the timeout the old canned line is said instead
+        "social_temperature": 0.8,
+        "compose_max_tokens": 80,
+        "compose_timeout_s": 6.0,
     },
     "audio": {
         # Substrings of the sounddevice names (run `python3 src/piper_audio/devices.py` to list

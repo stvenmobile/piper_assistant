@@ -4,6 +4,11 @@ listen, act) instead of a single reply. Each skill gets a Context - the few thin
 so it can be unit-tested with a scripted fake conversation.
 
     meet_person   who are you? - the name gate, meeting new people, welcoming people back
+    get_to_know   one question per visit
+
+ctx.compose(situation, fallback, user=None, must_include=None) -> the line Piper says, in her own
+words (main.py wires it to supervisor.compose); `fallback` is said when the model can't word it in
+time. The default just returns the fallback, so tests see the old lines.
 """
 from dataclasses import dataclass
 from typing import Callable
@@ -15,3 +20,4 @@ class Context:
     hear: Callable[..., str]                 # hear() -> what was said ("" = nothing)
     vision: object                           # piper_vision.client.VisionClient (or a fake)
     log: Callable[..., None] = lambda *a, **k: None     # journal.log(category, message, details)
+    compose: Callable[..., str] = lambda situation, fallback, **kw: fallback   # her own words for a moment

@@ -169,11 +169,56 @@ def test_known_person_passes_the_gate():
     assert said == []
 
 
-def test_cant_see_anyone():
+def test_cant_see_anyone_who_asked_something():
     v = FakeVision()
     v.p["present"] = False
     skill, said = run(v, [])
-    assert skill.gate("hello") == (False, None) and "can't see" in said[0]
+    assert skill.gate("What time is it?") == (False, None) and "can't see" in said[0]
+
+
+@pytest.mark.parametrize("text", ["hello", "Yeah, I'll grab it.", "Okay sounds good", "I think it's in the car"])
+def test_overheard_talk_out_of_view_gets_no_reply(text):
+    """2026-12-12: she used to say "I can hear you, but I can't see you" to any talk she heard while
+    nobody was in view. Now only a question or request for her makes her ask to see who's asking."""
+    v = FakeVision()
+    v.p["present"] = False
+    skill, said = run(v, [])
+    assert skill.gate(text) == (False, None) and said == []
+
+
+def test_unrecognised_face_only_asked_to_look_when_addressed():
+    v = FakeVision(who=None)
+    skill, said = run(v, [])
+    assert skill.gate("yeah, right") == (False, None) and said == []
+    assert skill.gate("Piper, what's on my calendar?") == (False, None) and "look at me" in said[0]
+
+
+def test_someone_just_recognised_is_still_the_one_asking():
+    v = FakeVision(who="Steve")
+    skill, said = run(v, [])
+    assert skill.gate("What's the weather?") == (True, "Steve")
+    v.p.update(present=False, who=None, track=None)              # turned away, asks a follow-up
+    assert skill.gate("And tomorrow?") == (True, "Steve") and said == []
+    skill.GRACE_S = 0.0                                          # ... but not long after
+    assert skill.gate("And tomorrow?") == (False, None) and "can't see" in said[0]
+
+
+@pytest.mark.parametrize("text, addressed", [
+    ("What time is it", True), ("Piper turn on the lights", True), ("is it raining?", True),
+    ("Hey, can you remind me at five", True), ("tell me a joke", True),
+    ("hello", False), ("yeah I'll get it", False), ("okay", False), ("", False),
+])
+def test_is_addressed(text, addressed):
+    assert mp.is_addressed(text) == addressed
+
+
+def test_lines_go_through_compose():
+    v = FakeVision(who="Steve")
+    said = []
+    ctx = Context(say=lambda text, mood="neutral": said.append(text), hear=lambda: "", vision=v,
+                  compose=lambda situation, fallback, user=None, must_include=None: f"[own words for {user}]")
+    skill = MeetPerson(ctx, welcome_aloud=True)
+    assert skill.on_idle() == "Steve" and said == ["[own words for Steve]"]
 
 
 def test_gate_open_without_vision():
