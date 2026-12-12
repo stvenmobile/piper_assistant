@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.10.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.11.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.11.0 2026-12-12  audio.adaptive_threshold, audio.threshold_max_factor: the noise floor follows the background.
     1.10.0 2026-12-12  llm.social_temperature, llm.compose_max_tokens, llm.compose_timeout_s: her own short lines.
     1.9.0  2026-12-02  assistant.welcome_aloud, assistant.welcome_listen_minutes: the silent welcome back.
     1.8.0  2026-12-01  people.owner, people.self_questions_file, people.self_min_hours: Piper asks Steve about herself.
@@ -75,6 +76,10 @@ DEFAULTS: dict = {
         "whisper_rate": 16000,
         "whisper_model": "base.en",
         "whisper_compute": "int8",
+        # the loudness that counts as speech follows the background (a 3D printer started later no longer
+        # counts as talking); it can rise to at most threshold_max_factor x the start-up measurement
+        "adaptive_threshold": True,
+        "threshold_max_factor": 4.0,
         "tts_engine": "piper",            # "kokoro" (GPU) or "piper" (CPU)
         "kokoro_voice": "af_heart",
         "voice_model": "en_US-amy-medium.onnx",

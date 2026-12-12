@@ -1,5 +1,15 @@
 """
 Piper Audio: USB Microphone listener with Wake-Word activation and VAD command capture.
+
+Noise (piper_audio/noise_filter.py): what Whisper writes for noise - "Okay. Okay. Okay. ..." loops, a lone
+"You" - is dropped before anyone sees it, and the loudness that counts as speech follows the background
+(a 3D printer started after Piper did no longer counts as someone talking).
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+History:
+    1.1.0  2026-12-12  Noise filter on every transcript (Whisper's own confidence, repetition loops, known
+                       hallucinations) and an adaptive noise floor (NoiseFloor) instead of the one start-up
+                       measurement; recordings that turn out to be noise raise it. First version block here.
 """
 
 import os
@@ -18,6 +28,7 @@ from faster_whisper import WhisperModel
 
 from piper_brain.config import CONFIG
 from piper_audio.devices import resolve, channels_of, pick_channel
+from piper_audio.noise_filter import NoiseFloor, clean_transcript
 
 AUDIO_CFG = CONFIG["audio"]
 HARDWARE_SAMPLE_RATE = AUDIO_CFG["hardware_rate"]
@@ -39,6 +50,9 @@ FOLLOW_UP_WAIT_S = 8.0
 END_SILENCE_S = 1.8
 # The longest one utterance may run, counted from when the voice starts (was 6 s, from when listening started).
 MAX_UTTERANCE_S = 20.0
+# A recording dropped as noise raises the noise floor only if it ran this long: the printer's bursts run for
+# seconds, while a soft word Whisper wasn't sure of is short (and shouldn't make her harder of hearing)
+NOISE_MIN_S = 2.0
 
 
 class PiperListener:
@@ -58,7 +72,12 @@ class PiperListener:
         self.in_channels = channels_of(self.input_device, "input")   # SP-200: all 6 (raw ALSA device)
         self.mic_channel = int(AUDIO_CFG.get("mic_channel", 0))
         print(f"[Listener] Opening {self.in_channels} input channel(s), listening on channel {self.mic_channel}")
-        self.energy_threshold = self._calibrate_noise_floor()
+        self.noise = self._calibrate_noise_floor()
+
+    @property
+    def energy_threshold(self) -> float:
+        """The loudness (RMS of a 0.1 s chunk) that counts as speech right now."""
+        return self.noise.threshold
 
     def _resolve_usb_mic(self) -> int | None:
         """sounddevice index of the microphone named by audio.mic_device_hint (else any USB mic)."""
@@ -68,8 +87,8 @@ class PiperListener:
         """Calculates RMS signal energy."""
         return float(np.sqrt(np.mean(audio_chunk.astype(np.float32) ** 2)))
 
-    def _calibrate_noise_floor(self, duration: float = 1.0) -> float:
-        """Calibrates baseline ambient noise."""
+    def _calibrate_noise_floor(self, duration: float = 1.0) -> NoiseFloor:
+        """Measures the background for a second; from then on the NoiseFloor follows it."""
         print("[Listener] Calibrating ambient noise floor (remain silent)...")
         chunk_samples = int(self.sample_rate * 0.1)
         samples_to_read = int(duration / 0.1)
@@ -84,11 +103,28 @@ class PiperListener:
         ambient_peak = float(np.max(rms_values))
         ambient_mean = float(np.mean(rms_values))
         threshold = max(200.0, ambient_peak * 1.5)
-        print(f"[Listener] Ambient Mean: {ambient_mean:.1f} | Peak: {ambient_peak:.1f} | Active Threshold: {threshold:.1f}")
-        return threshold
+        adaptive = bool(AUDIO_CFG.get("adaptive_threshold", True))
+        max_threshold = threshold * float(AUDIO_CFG.get("threshold_max_factor", 4.0))
+        print(f"[Listener] Ambient Mean: {ambient_mean:.1f} | Peak: {ambient_peak:.1f} | Active Threshold: {threshold:.1f}"
+              + (f" (adapts, at most {max_threshold:.0f})" if adaptive else ""))
+        floor = NoiseFloor(rms_values, max_threshold=max_threshold, adaptive=adaptive)
+        floor.threshold = threshold                 # start where the old measurement did
+        return floor
 
-    def _transcribe_buffer(self, raw_audio_48k: np.ndarray) -> str:
-        """Helper to resample 48kHz PCM and transcribe using Whisper."""
+    def _noise_heard(self, rms_values: list[float], text: str, why: str | None):
+        """A recording turned out to be noise: say so in the log, and let the noise floor learn from it."""
+        if why is None:
+            return
+        shown = text if len(text) <= 60 else text[:57] + "..."
+        print(f"[Listener] Ignored noise ({why}){': ' + repr(shown) if shown else ''}")
+        if len(rms_values) * 0.1 >= NOISE_MIN_S:
+            before = self.noise.threshold
+            after = self.noise.noise(rms_values)
+            if after > before * 1.1:
+                print(f"[Listener] Noise floor raised: threshold {before:.0f} -> {after:.0f}")
+
+    def _transcribe_buffer(self, raw_audio_48k: np.ndarray, rms_values: list[float] | None = None) -> str:
+        """Resample 48 kHz PCM and transcribe it with Whisper; noise comes back as "" (noise_filter)."""
         num_16k_samples = int(len(raw_audio_48k) * WHISPER_SAMPLE_RATE / self.sample_rate)
         audio_16k = resample(raw_audio_48k.astype(np.float32), num_16k_samples).astype(np.int16)
 
@@ -110,9 +146,12 @@ class PiperListener:
                 condition_on_previous_text=False,
                 temperature=0.0
             )
-            raw_text = " ".join([seg.text for seg in segments]).strip()
+            segments = list(segments)
+            raw_text = " ".join(seg.text.strip() for seg in segments).strip()
             if raw_text and info.language_probability > 0.4:
-                transcript = raw_text
+                transcript, why = clean_transcript(segments)
+                if not transcript:
+                    self._noise_heard(rms_values or [], raw_text, why)
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
@@ -133,6 +172,7 @@ class PiperListener:
         chunk_samples = int(self.sample_rate * chunk_duration)
         pre_roll = deque(maxlen=PRE_ROLL_CHUNKS)
         speech_frames = []
+        speech_rms = []
         is_speaking = False
         silence_start = None
         loop_start = time.time()
@@ -150,6 +190,7 @@ class PiperListener:
                         speech_frames.extend(pre_roll)
                     silence_start = None
                     speech_frames.append(chunk)
+                    speech_rms.append(rms)
                 elif is_speaking:
                     speech_frames.append(chunk)
                     if silence_start is None:
@@ -158,6 +199,7 @@ class PiperListener:
                         break
                 else:
                     pre_roll.append(chunk)
+                    self.noise.quiet(rms)
 
                 if not is_speaking and (time.time() - loop_start > idle_timeout):
                     return ""
@@ -168,7 +210,7 @@ class PiperListener:
             return ""
 
         raw_audio = np.concatenate(speech_frames, axis=0).flatten()
-        heard_text = self._transcribe_buffer(raw_audio)
+        heard_text = self._transcribe_buffer(raw_audio, speech_rms)
         if not heard_text:
             return ""
 
@@ -188,6 +230,7 @@ class PiperListener:
         chunk_samples = int(self.sample_rate * 0.1)
         pre_roll = deque(maxlen=PRE_ROLL_CHUNKS)
         speech_frames = []
+        speech_rms = []
         is_speaking = False
         silence_start = None
         start_time = time.time()
@@ -206,6 +249,7 @@ class PiperListener:
                         speech_frames.extend(pre_roll)
                     silence_start = None
                     speech_frames.append(chunk)
+                    speech_rms.append(rms)
                 elif is_speaking:
                     speech_frames.append(chunk)
                     if silence_start is None:
@@ -214,6 +258,7 @@ class PiperListener:
                         break
                 else:
                     pre_roll.append(chunk)
+                    self.noise.quiet(rms)
 
                 if is_speaking and (time.time() - speech_start > max_duration):
                     break
@@ -224,4 +269,4 @@ class PiperListener:
             return ""
 
         raw_audio = np.concatenate(speech_frames, axis=0).flatten()
-        return self._transcribe_buffer(raw_audio)
+        return self._transcribe_buffer(raw_audio, speech_rms)
