@@ -17,11 +17,20 @@ Declining is easy: silence, "not now", "skip", "I'd rather not" - she says "No p
 Answering with a question or a request ("what's the weather?") counts as declining too, and the
 request is handed back (`pending`) for Piper to answer as usual. Goodbye ends it.
 
+A real answer can turn into a little conversation: a random number of follow-up questions
+(people.followups_min..followups_max, 1 to 4 by default), each one hers, about what they just said.
+Any decline, request, goodbye or silence ends it there; a short "no" or "I don't know" to a follow-up
+is an answer, not a decline. Then she reacts to what she heard, without another question. Everything
+said is in the visit's conversation for the nightly digest, and the recorded answer carries the
+follow-ups too.
+
 A question may be about Piper herself (q["about"] == "self": only for Steve, alternating with his own,
 one a day - piper-mind decides); she thanks him differently and it is recorded as hers.
 
-Version 1.2.0 - created 2026-12-01, last modified 2026-12-12
+Version 1.3.0 - created 2026-12-01, last modified 2026-12-12
 History:
+    1.3.0  2026-12-12  Follow-up questions: 1 to 4 (random) after a real answer, so it is a short conversation,
+                       not always one question and one thank-you. No follow-ups when the model can't word them.
     1.2.0  2026-12-12  Her own words (ctx.compose): the question in her phrasing (same meaning), a thank-you that
                        reacts to the answer; the old lines are the fallbacks.
     1.1.0  2026-12-01  Questions about Piper herself (about == "self").
@@ -51,13 +60,19 @@ def _clean(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9'\s]", " ", (text or "").lower()).split())   # digits: "12" is an answer
 
 
-def classify(answer: str) -> str:
+# to a follow-up ("do you build them yourself?") these are answers, not declines
+FOLLOWUP_ANSWERS = ("no", "nope", "nah", "not really", "i don't know", "i dont know", "dunno", "no comment")
+
+
+def classify(answer: str, followup: bool = False) -> str:
     """answered | declined | request | goodbye"""
     t = _clean(answer)
     if not t:
         return "declined"
     if any(re.search(r"\b" + re.escape(g) + r"\b", t) for g in GOODBYE) and len(t.split()) <= 4:
         return "goodbye"
+    if followup and t in FOLLOWUP_ANSWERS:
+        return "answered"
     if t in ("no", "nope", "nah") or any(p in t for p in DECLINE) and len(t.split()) <= 8:
         return "declined"
     if REQUEST.match(answer or "") and ((answer or "").strip().endswith("?") or len(t.split()) <= 12):
@@ -67,7 +82,7 @@ def classify(answer: str) -> str:
 
 class GetToKnow:
     def __init__(self, ctx: Context, people, ask_min_hours: float = 12, enabled: bool = True, clock=time.time,
-                 on_asked=lambda q: None):
+                 on_asked=lambda q: None, followups: tuple[int, int] = (1, 4), rng: random.Random | None = None):
         self.ctx = ctx
         self.on_asked = on_asked                     # called with what happened (main.py: the conversation log)
         self.people = people
@@ -77,6 +92,8 @@ class GetToKnow:
         self.asked_at: dict[str, float] = {}         # local memory: name -> when last asked
         self.pending: str | None = None              # a request given instead of an answer
         self.last: dict | None = None                # the last question asked and what happened
+        self.followups = (max(0, int(followups[0])), max(0, int(followups[1])))
+        self.rng = rng or random.Random()
 
     def take_pending(self) -> str | None:
         p, self.pending = self.pending, None
@@ -106,12 +123,56 @@ class GetToKnow:
         answer = self.ctx.hear() or ""
         kind = classify(answer)
         outcome = "answered" if kind == "answered" else "declined"
+        follow = []                                  # [(her follow-up question, their answer)]
         if kind == "answered":
-            self.ctx.say(self.ctx.compose(
-                f'{name} answered your question ("{q["text"]}") with: "{answer[:300]}". Thank them briefly, '
-                "reacting to what they said - no follow-up question.",
-                random.choice(THANKS_SELF if about == "self" else THANKS), user=name), "warm")
-        elif kind == "declined" and answer:
+            kind = self._follow_up(name, q, answer, about, follow)
+        else:
+            self._respond(name, kind, answer)
+        recorded = answer + "".join(f" [then asked: {fq} - answered: {fa}]" for fq, fa in follow)
+        self.people.record_question(name, q["id"], outcome, recorded if outcome == "answered" else "", about=about)
+        self.ctx.log("PERSON", f"Asked {name}: {q['text']}", f"{kind}: {answer[:80]}")
+        self.last = {"person": name, "id": q["id"], "text": q["text"],
+                     "answer": recorded if outcome == "answered" else "", "outcome": outcome, "about": about,
+                     "followups": [{"text": fq, "answer": fa} for fq, fa in follow],
+                     "goodbye": kind == "goodbye"}
+        self.on_asked(self.last)
+        return self.last
+
+    def _follow_up(self, name: str, q: dict, answer: str, about: str, follow: list) -> str:
+        """A few follow-up questions after a real answer, then her reaction. Returns how it ended
+        (answered / declined / request / goodbye)."""
+        exchange = [(q["text"], answer)]
+        lo, hi = self.followups
+        wanted = self.rng.randint(lo, hi) if hi >= lo else 0
+        subject = "you, Piper" if about == "self" else "them"
+        for _ in range(wanted):
+            so_far = " ".join(f'You asked: "{a}" They said: "{b[:300]}"' for a, b in exchange)
+            question = self.ctx.compose(
+                f"You're getting to know {name}, chatting about {subject}. So far - {so_far} "
+                "React to what they just said in a few words, then ask ONE natural, curious follow-up question "
+                "about it. Casual and short; don't ask something they already told you.",
+                "", user=name)
+            if not question:                         # the model couldn't word one: no canned follow-ups
+                break
+            self.ctx.say(question, "curious")
+            reply = self.ctx.hear() or ""
+            kind = classify(reply, followup=True)
+            if kind != "answered":
+                if reply:                            # silence: they've moved on - nothing to say
+                    self._respond(name, kind, reply)
+                return kind
+            follow.append((question, reply))
+            exchange.append((question, reply))
+        last_q, last_a = exchange[-1]
+        self.ctx.say(self.ctx.compose(
+            f'{name} answered your question ("{last_q}") with: "{last_a[:300]}". React to it briefly and warmly, '
+            "and thank them for telling you - no further question.",
+            random.choice(THANKS_SELF if about == "self" else THANKS), user=name), "warm")
+        return "answered"
+
+    def _respond(self, name: str, kind: str, answer: str):
+        """What she says when they don't answer: declined, a request instead, or goodbye."""
+        if kind == "declined" and answer:
             self.ctx.say(self.ctx.compose(f"{name} would rather not answer your question. Say that's fine, briefly.",
                                           "No problem.", user=name), "neutral")
         elif kind == "request":
@@ -119,10 +180,3 @@ class GetToKnow:
         elif kind == "goodbye":
             self.ctx.say(self.ctx.compose(f"{name} is saying goodbye instead of answering. Say goodbye briefly.",
                                           "Okay. Goodbye!", user=name), "neutral")
-        self.people.record_question(name, q["id"], outcome, answer if outcome == "answered" else "", about=about)
-        self.ctx.log("PERSON", f"Asked {name}: {q['text']}", f"{kind}: {answer[:80]}")
-        self.last = {"person": name, "id": q["id"], "text": q["text"],
-                     "answer": answer if outcome == "answered" else "", "outcome": outcome, "about": about,
-                     "goodbye": kind == "goodbye"}
-        self.on_asked(self.last)
-        return self.last

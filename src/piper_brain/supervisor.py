@@ -1,8 +1,11 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.6.0  2026-12-12  A smile instead of words: to a pleasantry that closes the exchange ("you too!", "thanks"),
+                       she may reply "(smile)" - nonverbal "smile", no words; main.py shows the smile. Only for a
+                       short remark with no question or request (allows_silence); otherwise she answers in words.
     1.5.0  2026-12-12  compose(): Piper words her own short lines (greetings, goodbyes, "I'm listening", the
                        skills' lines) from the same context as her replies, warmer temperature, avoiding her
                        recent lines; the old canned line is only the fallback (LLM down, slow, or not loaded).
@@ -78,6 +81,7 @@ class PiperBrainState(TypedDict):
     introspection_topic: Optional[str]
     introspection_result: Optional[str]
     error: bool                     # set when the LLM couldn't be reached
+    nonverbal: Optional[str]        # "smile": she answers with her face, no words (output_text "")
 
 
 def load_system_prompt() -> str:
@@ -87,13 +91,41 @@ def load_system_prompt() -> str:
         "\n\nVOICE RULES:\n"
         "1. Keep spoken responses concise, natural, and direct (1 to 2 sentences maximum).\n"
         "2. Strictly avoid markdown headers, asterisks, bullet points, numbered lists, and code blocks.\n"
-        "3. Address the interlocutor directly without meta-announcements."
+        "3. Address the interlocutor directly without meta-announcements.\n"
+        "4. You don't have to have the last word. When their message is only a pleasantry that closes the "
+        "exchange (\"you too!\", \"thanks\", \"cool\", \"sounds good\") and you have nothing worth adding, "
+        "reply with exactly (smile) and nothing else: you'll just smile at them. Never do this for a question "
+        "or a request."
     )
     return base_dna + voice_rules
 
 
 _LIST_MARK = re.compile(r"^\s*(?:[-*\u2022]+|\d+[.)]|#+)\s*", re.MULTILINE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[.!?][\"')\]])\s+")
+
+
+_SMILE = re.compile(r"^\W*(?:\(|\[|\*)?\s*smiles?\s*(?:\)|\]|\*)?\W*$", re.IGNORECASE)
+_REQUEST_START = re.compile(
+    r"^(?:what|whats|who|why|how|when|where|which|is|are|was|were|do|does|did|can|could|would|will|should|"
+    r"tell|show|give|play|set|remind|turn|please|help|explain|find|check|let's|lets)\b")
+# ... or anywhere in it ("thanks, can you remind me at five")
+_REQUEST_ANYWHERE = re.compile(
+    r"\b(?:can you|could you|would you|will you|tell me|remind|please|help me|explain|what|whats|why|how|"
+    r"when|where|who|which)\b")
+
+
+def is_smile(text: str) -> bool:
+    """The model chose to answer with a smile, no words."""
+    return bool(_SMILE.match((text or "").strip()))
+
+
+def allows_silence(text: str, max_words: int = 8) -> bool:
+    """May she answer this with only a smile? A short remark - no question, no request."""
+    t = (text or "").strip().lower()
+    words = re.findall(r"[a-z0-9']+", t)
+    joined = " ".join(words)
+    return (0 < len(words) <= max_words and "?" not in t and not _REQUEST_START.match(joined)
+            and not _REQUEST_ANYWHERE.search(joined))
 
 
 _THINK = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL | re.IGNORECASE)
@@ -262,7 +294,19 @@ class PiperSupervisor:
 
         try:
             response = self.llm.invoke(payload)
+            if is_smile(response.content):
+                if allows_silence(text):                  # "you too!": a smile is the whole answer
+                    state["output_text"] = ""
+                    state["nonverbal"] = "smile"
+                    state["messages"].append(AIMessage(content="(smile)"))
+                    state["messages"] = state["messages"][-max_turns:]
+                    return state
+                # a question or a request deserves words: ask once more
+                payload = [SystemMessage(content=context_prompt + "\n\nAnswer this one in words.")] + history_window
+                response = self.llm.invoke(payload)
             clean_reply = spoken_reply(response.content, self.max_sentences)
+            if is_smile(clean_reply):
+                clean_reply = ""
             state["output_text"] = clean_reply
             state["messages"].append(AIMessage(content=clean_reply))
         except Exception as e:
@@ -340,7 +384,8 @@ class PiperSupervisor:
             print(f"[Supervisor] compose: left out \"{must_include}\" - using the fallback")
             text = None
         line = text or fallback
-        self.recent.append(line)
+        if line:                              # "" = the caller would rather say nothing than a canned line
+            self.recent.append(line)
         return line
 
     def _compose_now(self, situation: str, user, history: list) -> str | None:

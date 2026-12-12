@@ -73,3 +73,41 @@ def test_must_include_exact_words(s):
 ])
 def test_goodbye_must_be_the_whole_utterance(text, bye):
     assert sup.is_dismissal(text) == bye
+
+
+# ---- a smile instead of words (2026-12-12: "Have a nice day" - "You too!" - "Thank you, I'm here when ...")
+@pytest.mark.parametrize("text, smile", [("(smile)", True), ("*smiles*", True), ("[smile]", True), ("Smile.", True),
+                                         ("You too, Steve!", False), ("I smile when I see you.", False)])
+def test_is_smile(text, smile):
+    assert sup.is_smile(text) == smile
+
+
+@pytest.mark.parametrize("text, ok", [("You too!", True), ("Thanks, Piper.", True), ("Cool.", True),
+                                      ("Sounds good", True), ("What time is it?", False),
+                                      ("Tell me a joke", False), ("thanks can you remind me at five", False),
+                                      ("", False)])
+def test_allows_silence(text, ok):
+    assert sup.allows_silence(text) == ok
+
+
+def _engaged(s, text):
+    return s.execute_engaged_node({"mode": "ENGAGED", "active_user": "Steve", "input_text": text,
+                                   "output_text": None, "user_context": "", "messages": [HumanMessage(content=text)],
+                                   "introspection_topic": None, "introspection_result": None})
+
+
+def test_a_pleasantry_can_get_just_a_smile(s):
+    s.llm = FakeLLM("(smile)")
+    out = _engaged(s, "You too!")
+    assert out["nonverbal"] == "smile" and out["output_text"] == ""
+    assert "(smile)" in s.llm.calls[0][0].content          # the rule is in her prompt
+
+
+def test_a_question_always_gets_words(s):
+    class TwoReplies(FakeLLM):
+        def invoke(self, messages):
+            self.calls.append(messages)
+            return AIMessage(content="(smile)" if len(self.calls) == 1 else "It's half past noon.")
+    s.llm = TwoReplies()
+    out = _engaged(s, "What time is it?")
+    assert out.get("nonverbal") is None and out["output_text"] == "It's half past noon."

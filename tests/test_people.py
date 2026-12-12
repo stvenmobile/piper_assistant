@@ -357,6 +357,55 @@ def test_get_to_know_hands_back_a_request_and_takes_no_for_an_answer():
     assert said[-1] == "No problem." and g.people.recorded[0][2:] == ("declined", "")
 
 
+def chatty(replies, n, people=None):
+    """A GetToKnow whose model words follow-ups ("F1?", "F2?" ...) and wants n of them."""
+    said, replies = [], list(replies)
+    count = iter(range(1, 99))
+    def compose(situation, fallback, user=None, must_include=None):
+        if fallback == "":                                   # a follow-up question
+            return f"F{next(count)}?"
+        return fallback
+    ctx = Context(say=lambda t, mood="neutral": said.append(t), hear=lambda: replies.pop(0) if replies else "",
+                  vision=None, compose=compose)
+    import random
+    return GetToKnow(ctx, people or FakePeople(), followups=(n, n), rng=random.Random(0)), said
+
+
+def test_follow_ups_make_it_a_short_conversation():
+    g, said = chatty(["I build robots", "Mostly small desk ones", "No", "About a year"], 3)
+    res = g.ask("Steve")
+    assert said[:4] == ["What do you like to do for fun?", "F1?", "F2?", "F3?"] and len(said) == 5   # + her reaction
+    assert [f["answer"] for f in res["followups"]] == ["Mostly small desk ones", "No", "About a year"]
+    assert "then asked: F3? - answered: About a year" in g.people.recorded[0][3]
+    assert res["outcome"] == "answered"
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_the_number_of_follow_ups_varies(n):
+    g, said = chatty(["a", "b", "c", "d", "e"], n)
+    assert len(g.ask("Steve")["followups"]) == n
+
+
+def test_follow_ups_end_on_a_decline_a_request_a_goodbye_or_silence():
+    g, said = chatty(["I build robots", "I'd rather not say"], 4)
+    res = g.ask("Steve")
+    assert said[-1] == "No problem." and res["followups"] == [] and res["outcome"] == "answered"
+    g, said = chatty(["I build robots", "What's the weather like?"], 4)
+    g.ask("Steve")
+    assert g.take_pending() == "What's the weather like?"
+    g, said = chatty(["I build robots", "Bye"], 4)
+    assert g.ask("Steve")["goodbye"]
+    g, said = chatty(["I build robots", ""], 4)
+    g.ask("Steve")
+    assert said == ["What do you like to do for fun?", "F1?"]        # they moved on: nothing more
+
+
+def test_no_follow_ups_when_the_model_cant_word_them():
+    g, said, _ = skill(["I build robots"])                     # the default compose: fallbacks only
+    g.followups = (4, 4)
+    assert g.ask("Steve")["followups"] == [] and len(said) == 2
+
+
 def test_get_to_know_does_nothing_when_off_or_unreachable():
     p = FakePeople()
     p.on = False

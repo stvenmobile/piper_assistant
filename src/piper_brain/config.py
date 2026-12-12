@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.11.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.12.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.12.0 2026-12-12  people.followups_min / followups_max: follow-up questions after her one question.
     1.11.0 2026-12-12  audio.adaptive_threshold, audio.threshold_max_factor: the noise floor follows the background.
     1.10.0 2026-12-12  llm.social_temperature, llm.compose_max_tokens, llm.compose_timeout_s: her own short lines.
     1.9.0  2026-12-02  assistant.welcome_aloud, assistant.welcome_listen_minutes: the silent welcome back.
@@ -255,6 +256,8 @@ DEFAULTS: dict = {
         "ask_question": True,             # the one question per visit (off: she still remembers conversations)
         "ask_min_hours": 12,              # at most one question per person this often (two declines in a row
                                           #   double the wait)
+        "followups_min": 1,               # after a real answer, a random number of her own follow-up questions
+        "followups_max": 4,               #   (min..max), so it's a short conversation, not one question
         "questions_file": "people_questions.yaml",   # the starter questions (relative to the repo)
         "owner": "Steve",                 # the only one she asks about herself (self_questions_file); his
                                           #   visit's question alternates: about him, then about her

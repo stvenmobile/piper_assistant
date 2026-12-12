@@ -9,8 +9,11 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.6.2 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.6.2  2026-12-12  A smile instead of words: when the model answers a closing pleasantry with (smile)
+                       (supervisor nonverbal "smile"), she says nothing and the face smiles.
+    1.6.1  2026-12-12  Her one question can become a short conversation: people.followups_min..max follow-ups.
     1.6.0  2026-12-12  Her own words: what she says is worded by the model (supervisor.compose) - greetings,
                        goodbyes, "I'm listening", going quiet, reminders, the skills' lines - with the old
                        line only as the fallback. The quick router only spots intents (goodbye, nothing,
@@ -229,7 +232,8 @@ def main():
                             situation, fallback, user=user or active_user, must_include=must_include))
     pcfg = CONFIG["people"]
     gtk = GetToKnow(skill_ctx, people, ask_min_hours=float(pcfg["ask_min_hours"]),
-                    enabled=bool(pcfg["enabled"] and pcfg["ask_question"]), on_asked=conversation.note_question)
+                    enabled=bool(pcfg["enabled"] and pcfg["ask_question"]), on_asked=conversation.note_question,
+                    followups=(int(pcfg.get("followups_min", 1)), int(pcfg.get("followups_max", 4))))
     meet = MeetPerson(skill_ctx,
                       welcome_back_s=60 * float(CONFIG["assistant"]["welcome_back_minutes"]),
                       required=bool(CONFIG["assistant"]["require_known_person"]),
@@ -526,8 +530,19 @@ def main():
 
             t_llm = time.time()
             result = supervisor.process(brain_state)
-            reply_text = result.get("output_text") or "I processed your request."
             state["messages"] = result.get("messages", state["messages"])
+
+            if result.get("nonverbal") == "smile":          # "you too!" - nothing to add: just a smile
+                print(f"[Piper (smiles, {time.time() - t_llm:.1f} s)]")
+                journal.log("REPLY_LLM", "Smiled (no words)")
+                vision.transcript("Piper", "(smiles)", role="piper")
+                conversation.add("Piper", "(smiles)", "piper")
+                set_status(state, "ENGAGED", "warm")
+                expression.show(mode="smile", seconds=3.0)
+                state["last_interaction_time"] = time.time()
+                continue
+
+            reply_text = result.get("output_text") or "I processed your request."
             llm_failed = bool(result.get("error"))
 
             print(f"[Piper (LLM Reply, {time.time() - t_llm:.1f} s)]: {reply_text}")
