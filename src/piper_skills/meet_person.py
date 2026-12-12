@@ -214,9 +214,11 @@ class MeetPerson:
         self.greeted_track = None        # the visit (track) Piper has already greeted / met
         self.last_seen: tuple[str, float] | None = None   # (name, time.monotonic()) of the last known face
 
-    def _say(self, situation: str, fallback: str, mood: str = "neutral", user=None, must_include=None):
+    def _say(self, situation: str, fallback: str, mood: str = "neutral", user=None, must_include=None,
+             no_question=False):
         """Say it in her own words (ctx.compose); `fallback` if the model can't."""
-        self.ctx.say(self.ctx.compose(situation, fallback, user=user, must_include=must_include), mood)
+        kw = {"no_question": True} if no_question else {}
+        self.ctx.say(self.ctx.compose(situation, fallback, user=user, must_include=must_include, **kw), mood)
 
     def _seen(self, name: str | None):
         if name:
@@ -416,7 +418,7 @@ class MeetPerson:
                               "Sorry, I didn't catch that. What's your name?", "curious", must_include="name")
             elif is_goodbye(text):
                 self._say("The person you were meeting is saying goodbye without giving their name. "
-                          "Say goodbye briefly.", "Okay. Goodbye!", "neutral")
+                          "Say goodbye briefly.", "Okay. Goodbye!", "neutral", no_question=True)
                 return GOODBYE, None
             elif is_you_know_me(text):
                 if known := self._look_again(track):

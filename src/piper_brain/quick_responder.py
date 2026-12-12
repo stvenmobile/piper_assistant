@@ -51,6 +51,7 @@ class QuickIntent:
     kind: str           # greeting | farewell | shutdown | status | nothing
     situation: str      # for supervisor.compose(): what is happening, what to get across
     fallback: str       # said only if the model can't word it in time
+    no_question: bool = False   # a goodbye / shutting down / "nothing": a line that asks something is rejected
 
     def __str__(self):
         return self.fallback
@@ -71,7 +72,7 @@ class QuickResponder:
              ["Hello! How can I help you?", "Hey there! What are we working on?", "Hi! I'm listening."]),
             # Shut down: main.py stops the program after she has said it
             ("shutdown", r"(shut down|shutdown|exit)(\s+(piper|paper))?(\s+now)?",
-             "They're shutting you down now. Say goodbye briefly - no question.",
+             "You are being shut down right now - powering OFF, not starting up. Say a short goodbye - no question.",
              ["Shutting down. Goodbye!"]),
             # Farewells: main.py ends the conversation after she has said it
             ("farewell", r"(ok(ay)?\s+)?(goodbye|good bye|bye( bye)?|see you( later)?|see ya|good night|stop listening)"
@@ -102,11 +103,12 @@ class QuickResponder:
                                "They said they don't need anything right now, and the conversation ends here. "
                                "Acknowledge it briefly and let them know you're around - no question.",
                                random.choice(["Okay. I'll be here if you need me.", "Alright, just let me know.",
-                                              "Sounds good. I'm here when you need me."]))
+                                              "Sounds good. I'm here when you need me."]), no_question=True)
 
         for kind, pattern, situation, fallbacks in self.routes:
             if re.fullmatch(pattern, clean):
                 self.last_kind = kind
-                return QuickIntent(kind, situation, random.choice(fallbacks))
+                return QuickIntent(kind, situation, random.choice(fallbacks),
+                                   no_question=kind in ("farewell", "shutdown"))
 
         return None

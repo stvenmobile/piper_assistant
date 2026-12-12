@@ -31,7 +31,8 @@ def test_farewells_end_the_conversation(qr, text):
 
 @pytest.mark.parametrize("text", ["Shut down.", "exit", "Shut down, Piper"])
 def test_shutdown_is_its_own_kind(qr, text):
-    assert qr.match(text).kind == "shutdown"
+    intent = qr.match(text)
+    assert intent.kind == "shutdown" and intent.no_question and "powering OFF" in intent.situation
 
 
 @pytest.mark.parametrize("text", [

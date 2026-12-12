@@ -361,7 +361,7 @@ def chatty(replies, n, people=None):
     """A GetToKnow whose model words follow-ups ("F1?", "F2?" ...) and wants n of them."""
     said, replies = [], list(replies)
     count = iter(range(1, 99))
-    def compose(situation, fallback, user=None, must_include=None):
+    def compose(situation, fallback, user=None, must_include=None, no_question=False):
         if fallback == "":                                   # a follow-up question
             return f"F{next(count)}?"
         return fallback

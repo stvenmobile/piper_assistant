@@ -191,10 +191,10 @@ def main():
     active_user = None
     quiet = False                         # "Piper, please go quiet" until "Piper, I have a question"
 
-    def line(situation: str, fallback: str, must_include: str | None = None) -> str:
+    def line(situation: str, fallback: str, must_include: str | None = None, no_question: bool = False) -> str:
         """What she says in this moment, in her own words (the fallback if the model can't word it in time)."""
         return supervisor.compose(situation, fallback, user=active_user, history=state["messages"],
-                                  must_include=must_include)
+                                  must_include=must_include, no_question=no_question)
 
     # everything Piper hears goes to the preview page's dialog, under the name of whoever is in view
     def heard_by_name() -> str:
@@ -228,8 +228,9 @@ def main():
         return text
 
     skill_ctx = Context(say=say, hear=hear, vision=vision, log=journal.log,
-                        compose=lambda situation, fallback, user=None, must_include=None: supervisor.compose(
-                            situation, fallback, user=user or active_user, must_include=must_include))
+                        compose=lambda situation, fallback, user=None, must_include=None, no_question=False:
+                            supervisor.compose(situation, fallback, user=user or active_user,
+                                               must_include=must_include, no_question=no_question))
     pcfg = CONFIG["people"]
     gtk = GetToKnow(skill_ctx, people, ask_min_hours=float(pcfg["ask_min_hours"]),
                     enabled=bool(pcfg["enabled"] and pcfg["ask_question"]), on_asked=conversation.note_question,
@@ -470,7 +471,7 @@ def main():
             intent = quick_responder.match(user_text)
             if intent:
                 set_status(state, "PROCESSING")
-                quick_reply = line(intent.situation, intent.fallback)
+                quick_reply = line(intent.situation, intent.fallback, no_question=intent.no_question)
                 print(f"[Piper ({intent.kind})]: {quick_reply}")
                 journal.log("INTENT_LOCAL", f"Matched '{user_text}' ({intent.kind})", f"Replied: '{quick_reply}'")
 
@@ -564,7 +565,8 @@ def main():
     journal.log("SYSTEM", "Piper assistant terminated.")
     research.release()
     if not farewell_said:                       # stopped from the keyboard: say goodbye once
-        speaker.speak(line("You're being shut down now. Say goodbye in a few words.", "Goodbye."))
+        speaker.speak(line("You are being shut down right now - powering OFF, not starting up. Say a short "
+                           "goodbye - no question.", "Goodbye.", no_question=True))
     sys.exit(0)
 
 if __name__ == "__main__":

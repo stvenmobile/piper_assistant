@@ -111,3 +111,18 @@ def test_a_question_always_gets_words(s):
     s.llm = TwoReplies()
     out = _engaged(s, "What time is it?")
     assert out.get("nonverbal") is None and out["output_text"] == "It's half past noon."
+
+
+def test_the_situation_is_the_last_thing_she_reads(s):
+    """2026-12-12: 'q' (shut down) got "I'm just powering up - how can I assist you today?"."""
+    s.social_llm = FakeLLM("Shutting down - see you later!")
+    s.compose("You are being shut down right now.", "Goodbye.", history=[AIMessage(content="Hi, I'm online!")])
+    last = s.social_llm.calls[0][-1]
+    assert isinstance(last, HumanMessage) and "being shut down" in last.content
+
+
+def test_no_question_lines_never_ask(s):
+    s.social_llm = FakeLLM("I'm just powering up - how can I assist you today?")
+    assert s.compose("shutting down", "Goodbye.", no_question=True) == "Goodbye."
+    s.social_llm = FakeLLM("Powering down - see you soon!")
+    assert s.compose("shutting down", "Goodbye.", no_question=True) == "Powering down - see you soon!"

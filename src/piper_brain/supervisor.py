@@ -1,8 +1,11 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.6.1 - created before 2026-11-24 (see git history), last modified 2026-12-12
 History:
+    1.6.1  2026-12-12  compose(): the situation is the last message she reads (it sat at the end of the system
+                       prompt, and "q" got "I'm just powering up - how can I assist you?"); no_question=True
+                       rejects a line that asks something (goodbyes, shutting down) - the fallback is said.
     1.6.0  2026-12-12  A smile instead of words: to a pleasantry that closes the exchange ("you too!", "thanks"),
                        she may reply "(smile)" - nonverbal "smile", no words; main.py shows the smile. Only for a
                        short remark with no question or request (allows_silence); otherwise she answers in words.
@@ -357,11 +360,13 @@ class PiperSupervisor:
         return context_prompt
 
     # ---- her own short lines -----------------------------------------------------------------------
-    def compose(self, situation: str, fallback: str, user=None, history=None, must_include: str | None = None) -> str:
+    def compose(self, situation: str, fallback: str, user=None, history=None, must_include: str | None = None,
+                no_question: bool = False) -> str:
         """A short line in Piper's own words for `situation` (what is happening and what she should get
         across), from the same context as her replies. `fallback` is said instead when the model is
         slow, unreachable or busy with research, or when the line leaves out `must_include` (words the
-        person needs to hear exactly, e.g. "Piper, I have a question"). Never raises."""
+        person needs to hear exactly, e.g. "Piper, I have a question"), or asks a question when
+        `no_question` (a goodbye, shutting down). Never raises."""
         text = None
         ready = True
         if self.compose_ready is not None:
@@ -383,6 +388,9 @@ class PiperSupervisor:
         if text and must_include and _norm(must_include) not in _norm(text):
             print(f"[Supervisor] compose: left out \"{must_include}\" - using the fallback")
             text = None
+        if text and no_question and "?" in text:
+            print(f"[Supervisor] compose: asked a question where it shouldn't ({text!r}) - using the fallback")
+            text = None
         line = text or fallback
         if line:                              # "" = the caller would rather say nothing than a canned line
             self.recent.append(line)
@@ -397,8 +405,10 @@ class PiperSupervisor:
                     "sentences, no lists. Don't reuse or start like any of your recent lines:\n" + recent)
         max_turns = CONFIG["assistant"].get("max_conversation_turns", 8)
         msgs = [m for m in history[-max_turns:] if isinstance(m, (HumanMessage, AIMessage))]
-        if not msgs or not isinstance(msgs[-1], HumanMessage):
-            msgs.append(HumanMessage(content="(Your turn to speak.)"))
+        # the situation is the last thing she reads: a note at the end of the system prompt got lost
+        # ("q" to shut down was answered "I'm just powering up - how can I assist you today?")
+        msgs.append(HumanMessage(content=f"[A note from your own runtime - nobody said this: {situation} "
+                                         "Reply with only the words you say aloud.]"))
         response = self.social_llm.invoke([SystemMessage(content=prompt)] + msgs)
         line = spoken_reply(response.content, 2).strip().strip('"').strip()
         return line or None

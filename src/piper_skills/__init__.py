@@ -6,7 +6,7 @@ so it can be unit-tested with a scripted fake conversation.
     meet_person   who are you? - the name gate, meeting new people, welcoming people back
     get_to_know   one question per visit
 
-ctx.compose(situation, fallback, user=None, must_include=None) -> the line Piper says, in her own
+ctx.compose(situation, fallback, user=None, must_include=None, no_question=False) -> the line Piper says, in her own
 words (main.py wires it to supervisor.compose); `fallback` is said when the model can't word it in
 time. The default just returns the fallback, so tests see the old lines.
 """

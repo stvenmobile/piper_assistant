@@ -167,7 +167,7 @@ class GetToKnow:
         self.ctx.say(self.ctx.compose(
             f'{name} answered your question ("{last_q}") with: "{last_a[:300]}". React to it briefly and warmly, '
             "and thank them for telling you - no further question.",
-            random.choice(THANKS_SELF if about == "self" else THANKS), user=name), "warm")
+            random.choice(THANKS_SELF if about == "self" else THANKS), user=name, no_question=True), "warm")
         return "answered"
 
     def _respond(self, name: str, kind: str, answer: str):
@@ -179,4 +179,4 @@ class GetToKnow:
             self.pending = answer                    # answered as usual, straight after this
         elif kind == "goodbye":
             self.ctx.say(self.ctx.compose(f"{name} is saying goodbye instead of answering. Say goodbye briefly.",
-                                          "Okay. Goodbye!", user=name), "neutral")
+                                          "Okay. Goodbye!", user=name, no_question=True), "neutral")
