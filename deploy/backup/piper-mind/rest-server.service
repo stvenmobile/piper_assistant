@@ -1,0 +1,23 @@
+# restic REST server for Quantum's backups - APPEND-ONLY: clients can add snapshots, never delete or
+# change them. --private-repos: each user can only reach /<user>/... (Quantum logs in as "quantum").
+# Install: sudo cp rest-server.service /etc/systemd/system/ && sudo systemctl enable --now rest-server
+[Unit]
+Description=restic REST server (append-only) for off-Quantum backups
+After=network-online.target
+Wants=network-online.target
+# never start on the root disk if the backup disk isn't mounted
+RequiresMountsFor=/srv/backup
+
+[Service]
+User=restic
+Group=restic
+ExecStart=/usr/local/bin/rest-server --path /srv/backup/restic --listen :8000 --append-only --private-repos --htpasswd-file /srv/backup/restic/.htpasswd
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/backup/restic
+
+[Install]
+WantedBy=multi-user.target

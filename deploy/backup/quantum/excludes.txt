@@ -1,0 +1,24 @@
+# Folders and files skipped by the backup (restic --iexclude-file: case-insensitive, matched by name
+# anywhere under E:\Projects). Only things that can't help a restore: machine-specific or rebuilt
+# automatically. Everything else is kept - .git history, data/, models, .env files.
+
+# Python virtual environments - tied to the machine/Python they were made on; rebuild from requirements.txt
+.venv
+venv
+
+# Python caches - regenerated automatically
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# PlatformIO build output and downloaded libraries/toolchains - re-fetched by `pio run`
+.pio
+
+# Node packages - reinstalled by `npm install`
+node_modules
+
+# Windows clutter
+Thumbs.db
+desktop.ini
