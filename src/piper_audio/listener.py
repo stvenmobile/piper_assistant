@@ -5,8 +5,10 @@ Noise (piper_audio/noise_filter.py): what Whisper writes for noise - "Okay. Okay
 "You" - is dropped before anyone sees it, and the loudness that counts as speech follows the background
 (a 3D printer started after Piper did no longer counts as someone talking).
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  "Ignored noise" lines are printed only with verbose=True (main.py --verbose); the noise is
+                       still dropped and still teaches the noise floor. "Noise floor raised" is always printed.
     1.1.0  2026-12-12  Noise filter on every transcript (Whisper's own confidence, repetition loops, known
                        hallucinations) and an adaptive noise floor (NoiseFloor) instead of the one start-up
                        measurement; recordings that turn out to be noise raise it. First version block here.
@@ -61,8 +63,10 @@ class PiperListener:
         model_size: str | None = None,
         device: str = "cpu",
         compute_type: str | None = None,
-        sample_rate: int = HARDWARE_SAMPLE_RATE
+        sample_rate: int = HARDWARE_SAMPLE_RATE,
+        verbose: bool = False
     ):
+        self.verbose = verbose              # also log what was dropped as noise
         model_size = model_size or AUDIO_CFG["whisper_model"]
         compute_type = compute_type or AUDIO_CFG["whisper_compute"]
         print(f"[Listener] Loading faster-whisper ({model_size}) on {device} ({compute_type})...")
@@ -112,11 +116,12 @@ class PiperListener:
         return floor
 
     def _noise_heard(self, rms_values: list[float], text: str, why: str | None):
-        """A recording turned out to be noise: say so in the log, and let the noise floor learn from it."""
+        """A recording turned out to be noise: let the noise floor learn from it (and log it, if verbose)."""
         if why is None:
             return
-        shown = text if len(text) <= 60 else text[:57] + "..."
-        print(f"[Listener] Ignored noise ({why}){': ' + repr(shown) if shown else ''}")
+        if self.verbose:
+            shown = text if len(text) <= 60 else text[:57] + "..."
+            print(f"[Listener] Ignored noise ({why}){': ' + repr(shown) if shown else ''}")
         if len(rms_values) * 0.1 >= NOISE_MIN_S:
             before = self.noise.threshold
             after = self.noise.noise(rms_values)

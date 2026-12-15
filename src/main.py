@@ -5,12 +5,14 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
     python3 src/main.py --quiet    do not disturb: the microphone is never opened and Piper
                                    never speaks (also /quiet); research, vision and the head
                                    still run. 'q' + Enter exits either way.
+    python3 src/main.py --verbose  also log what the listener dropped as noise (also -v)
 
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.6.2 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.6.3 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.6.3  2026-12-15  --verbose / -v: show the listener's "Ignored noise" lines, now left out of the log.
     1.6.2  2026-12-12  A smile instead of words: when the model answers a closing pleasantry with (smile)
                        (supervisor nonverbal "smile"), she says nothing and the face smiles.
     1.6.1  2026-12-12  Her one question can become a short conversation: people.followups_min..max follow-ups.
@@ -139,6 +141,10 @@ def quiet_requested(argv: list[str]) -> bool:
     return any(a.lower() in ("--quiet", "/quiet", "-q") for a in argv)
 
 
+def verbose_requested(argv: list[str]) -> bool:
+    return any(a.lower() in ("--verbose", "/verbose", "-v") for a in argv)
+
+
 def run_quiet():
     """Do not disturb: no microphone, no speech - wait for 'q' (research runs separately)."""
     global running
@@ -174,7 +180,7 @@ def main():
             set_status(state, "PROCESSING")
         speaker.speak(text, on_start=lambda: set_status(state, "SPEAKING", mood))
 
-    listener = PiperListener()
+    listener = PiperListener(verbose=verbose_requested(sys.argv[1:]))
     quick_responder = QuickResponder()
     supervisor = PiperSupervisor()
     # her own lines need the chat model: not while research has the GPU (a held research has let go of it)

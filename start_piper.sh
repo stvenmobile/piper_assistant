@@ -4,6 +4,7 @@
 #   ./start_piper.sh            normal start
 #   ./start_piper.sh --quiet    do not disturb: Piper doesn't listen or speak (research, vision and
 #                               the head still run) - same as ./start_quiet.sh
+#   ./start_piper.sh --verbose  also log what the listener dropped as noise (or -v)
 # ==============================================================================
 set -eo pipefail
 

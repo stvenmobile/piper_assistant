@@ -238,6 +238,8 @@ python3 src/main.py
 
 Type `q` and Enter to stop cleanly, or say "shut down".
 
+**Verbose log:** `./start_piper.sh --verbose` (or `-v`) also logs each recording the listener dropped as noise ("Ignored noise ..."). Normally these lines are left out; the noise is ignored either way.
+
 **Do not disturb:** `./start_quiet.sh` (or `./start_piper.sh --quiet`) starts everything except
 the conversation. The microphone is never opened and Piper never speaks, so calls nearby can't
 trigger her. Research, vision and the head run as usual, and `q` + Enter stops it.
