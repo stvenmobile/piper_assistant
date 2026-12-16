@@ -150,7 +150,8 @@ def test_client_holds_swaps_models_and_releases():
     assert h.wait_ready(timeout=2, poll_s=0.01)
     urls = [(u, b) for u, b in http.posts]
     assert ("http://quantum:11434/api/generate", {"model": "qwen3:30b-a3b", "keep_alive": 0}) in urls
-    assert ("http://quantum:11434/api/generate", {"model": "llama3.2:latest", "keep_alive": "2h"}) in urls
+    assert ("http://quantum:11434/api/generate", {"model": "llama3.2:latest", "keep_alive": "2h",
+                                                     "options": {"num_ctx": 8192}}) in urls
     h.release()
     time.sleep(0.1)
     assert http.posts[-1] == ("http://mind:8080/api/research/release", {}) and not h.held

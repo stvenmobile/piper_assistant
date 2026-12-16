@@ -150,7 +150,7 @@ def test_the_tables_appear_in_an_existing_memory_store(tmp_path):
     con.execute("PRAGMA user_version=5")
     con.close()
     m = MemoryStore(path)
-    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 8
     assert m.db.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
 
 
@@ -179,7 +179,8 @@ def test_the_digest_keeps_allowed_facts_and_drops_the_rest(people):
                    {"person": "Anna", "text": "likes chess", "category": "likes"},                     # not a speaker
                    {"person": "Steve", "text": "earns a lot", "category": "money"},                    # category
                    {"person": "Steve", "text": "radical pairs", "category": "asks_about"}]},
-        {"portrait": "Steve builds robots and is curious about physics."}])
+        {"portrait": "Steve builds robots and is curious about physics."},
+        {"summary": "Steve asked what a radical pair is.", "piper_said": "", "open": []}])
     res = PeopleDigest(people, llm).run()
     assert res["conversations"] == 1 and res["facts"] == 2 and res["dropped"] == 4 and res["portraits"] == 1
     facts = {f["text"]: f for f in people.facts("Steve")}

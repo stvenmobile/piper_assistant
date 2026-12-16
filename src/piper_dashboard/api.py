@@ -2,8 +2,9 @@
 The dashboard's data: plain functions over a (read-only) MemoryStore, returning JSON-ready dicts.
 server.py maps URLs onto them; tests call them directly.
 
-Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
+Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
 History:
+    1.3.0  2026-12-15  add_visit_summary; person_context carries the visit summaries (people.summary_days).
     1.2.0  2026-12-01  Piper herself: self_context, self_detail, delete_self_fact, retire_self_question; the
                        owner's question alternates between about him and about her (one about her a day).
     1.1.0  2026-12-01  The people Piper knows: people_list, person_detail, person_context, next_question,
@@ -541,7 +542,8 @@ def person_context(db_path, name: str, max_facts: int = 8) -> dict:
     """For conversation (the Orin): what Piper knows about `name` ({} if nothing)."""
     p = _people(db_path)
     try:
-        return p.context(name, max_facts) or {}
+        from piper_brain.config import CONFIG
+        return p.context(name, max_facts, float(CONFIG["people"].get("summary_days", 30))) or {}
     finally:
         p.close()
 
@@ -636,6 +638,15 @@ def add_conversation(db_path, body: dict) -> dict:
     try:
         cid = p.add_conversation(body, _bank())
         return {"ok": True, "id": cid}
+    finally:
+        p.close()
+
+
+def add_visit_summary(db_path, cid: int, body: dict) -> dict:
+    """The summary of a conversation, from the Orin (piper_memory/visit_summary.py)."""
+    p = _people(db_path)
+    try:
+        return {"ok": p.set_summary(cid, body, made_by=str(body.get("made_by", "")))}
     finally:
         p.close()
 

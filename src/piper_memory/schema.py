@@ -38,6 +38,8 @@ are views of it).
                       bookkeeping (when last asked, declines in a row)
     conversations     one row per visit: who was there, the turns, the question asked and its
                       answer; digested (into facts) during the nightly consolidation
+    visit_summaries   a visit in a few sentences: what it was about, what Piper said herself, what was left
+                      open (v8; an empty summary = nothing to remember, don't write it again)
     person_facts      one claim about one person: 'stated' (they said it about themselves) or
                       'observed' (what they ask Piper about); superseded when it changes; embedded
     person_questions  what Piper would like to ask someone (the starter set; later her own)
@@ -48,16 +50,18 @@ are views of it).
 
 Times are ISO-8601 UTC strings. JSON columns hold flexible extras.
 
-Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
+Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
 History:
+    1.3.0  2026-12-15  Schema v8: visit_summaries (visit_summary.py).
     1.2.0  2026-12-01  Schema v7: self_facts, self_questions (self_store.py).
     1.1.0  2026-12-01  Schema v6: people, conversations, person_facts, person_questions (people.py).
                        First version block in this file.
 """
 
-SCHEMA_VERSION = 7              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
+SCHEMA_VERSION = 8              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
                                 # v4: insights, reports, episodes.kind, topics.stage; v5: mastery;
-                                # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions
+                                # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions;
+                                # v8: visit_summaries (new table only)
 
 # upgrades from each older version (applied in order by MemoryStore)
 MIGRATIONS = {
@@ -134,6 +138,14 @@ CREATE TABLE IF NOT EXISTS conversations (
     received_at TEXT NOT NULL,
     digested_at TEXT,                          -- NULL = not yet turned into facts
     digest      TEXT NOT NULL DEFAULT '{}'     -- JSON: what the digest did (counts, attempts, error)
+);
+CREATE TABLE IF NOT EXISTS visit_summaries (
+    conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    summary     TEXT NOT NULL DEFAULT '',
+    piper_said  TEXT NOT NULL DEFAULT '',      -- an opinion or a promise of her own
+    open        TEXT NOT NULL DEFAULT '[]',    -- JSON: what was left unfinished
+    made_by     TEXT NOT NULL DEFAULT '',      -- the model
+    created_at  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS person_facts (
     id              INTEGER PRIMARY KEY,

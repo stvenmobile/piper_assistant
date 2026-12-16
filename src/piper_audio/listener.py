@@ -58,6 +58,8 @@ NOISE_MIN_S = 2.0
 
 
 class PiperListener:
+    verbose = False                         # also log what was dropped as noise (main.py --verbose)
+
     def __init__(
         self,
         model_size: str | None = None,
@@ -66,7 +68,7 @@ class PiperListener:
         sample_rate: int = HARDWARE_SAMPLE_RATE,
         verbose: bool = False
     ):
-        self.verbose = verbose              # also log what was dropped as noise
+        self.verbose = verbose
         model_size = model_size or AUDIO_CFG["whisper_model"]
         compute_type = compute_type or AUDIO_CFG["whisper_compute"]
         print(f"[Listener] Loading faster-whisper ({model_size}) on {device} ({compute_type})...")

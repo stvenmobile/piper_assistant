@@ -180,6 +180,20 @@ def test_weekly_decisions_rest_and_propose_but_never_create_topics(cur):
     assert len([e for e in mem.events() if e["kind"] == "topic_decision"]) == len(decisions)
 
 
+def test_a_rested_topic_wakes_after_a_week_though_research_keeps_scoring_it(cur):
+    """2026-12-15: every cycle's scores reset updated_at, so no topic had ever woken."""
+    mem, llm, r, birds, quantum, c = cur
+    c._decide([], "rest", mem.get_topic(birds)["name"], "stalled")
+    mem.update_topic(birds, status="resting")
+    r.topic_scores()
+    assert not any(d["action"] == "wake" for d in c.topic_decisions())           # only just rested
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat(timespec="seconds")
+    mem.db.execute("UPDATE events SET ts = ? WHERE kind = 'topic_decision'", (old,))
+    r.topic_scores()                                                             # touches updated_at again
+    assert [d["topic"] for d in c.topic_decisions() if d["action"] == "wake"] == ["How migrating birds navigate"]
+    assert mem.get_topic(birds)["status"] == "active"
+
+
 def test_saturated_topics_are_no_longer_retired_automatically(cur):
     mem, llm, r, birds, quantum, c = cur
     for i in range(40):

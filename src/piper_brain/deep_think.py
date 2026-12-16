@@ -6,6 +6,12 @@ model's thinking is kept apart by Ollama.
 
     question(text) -> the question after the "think carefully" words, or None
     answer(question, history, system) -> the spoken answer, or None if the model can't be reached
+                          system: the same context as her quick replies (supervisor.context_prompt)
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+History:
+    1.1.0  2026-12-15  main.py passes her full context (the person, herself, her research), not only the persona;
+                       num_ctx as research uses, so the model isn't reloaded. First version block here.
 """
 import json
 import re
@@ -43,7 +49,7 @@ def answer(q: str, history=(), system: str = "", cfg: dict | None = None, timeou
             msgs.append({"role": "assistant", "content": content})
     msgs.append({"role": "user", "content": q})
     body = {"model": cfg["model"], "messages": msgs, "stream": False, "think": True,
-            "keep_alive": cfg.get("keep_alive", "30m"), "options": {"num_predict": 2500, "temperature": 0.4}}
+            "keep_alive": cfg.get("keep_alive", "30m"), "options": {"num_ctx": int(cfg.get("num_ctx", 8192)), "num_predict": 2500, "temperature": 0.4}}
     try:
         req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r:

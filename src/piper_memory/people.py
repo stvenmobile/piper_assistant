@@ -20,8 +20,10 @@ Rules kept here, whoever writes:
     the wait; a question answered or declined is never asked again
   * a person is created when Piper first hears from them; the starter questions are seeded then
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  Visit summaries: set_summary, unsummarized, visits; context() carries them, and quotes the last
+                       talk only while it has no summary. SENSITIVE moved here from people_digest.py.
     1.1.0  2026-12-01  visit_due / last_question_at / mark_asked: the owner's questions alternate between
                        about him and about Piper herself (piper_dashboard/api.next_question).
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
@@ -29,6 +31,7 @@ History:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -41,6 +44,17 @@ from piper_memory.schema import FACT_CATEGORIES, FACT_KINDS, PEOPLE_DDL, QUESTIO
 MAX_TURNS = 400                 # a conversation keeps at most this many lines
 MAX_TEXT = 2000                 # ... each at most this long
 OUTCOMES = ("answered", "declined")
+OPEN_DAYS = 7                   # something left open is mentioned this long, and only from the last two visits
+
+# a fact mentioning any of these is never stored, whatever the model says
+SENSITIVE = re.compile(
+    r"\b(health|ill|illness|sick|disease|diagnos\w*|doctor|hospital|medic\w*|surgery|therap\w*|pregnan\w*|"
+    r"depress\w*|anxiety|disorder|disab\w*|allerg\w*|weight|diet\w*|"
+    r"money|salary|income|wage|debt|loan|mortgage|rent|bank|savings|afford|broke|"
+    r"girlfriend|boyfriend|wife|husband|partner|dating|divorc\w*|married|marriage|crush|sex\w*|"
+    r"relig\w*|church|mosque|synagogue|pray\w*|god|faith|politic\w*|vote\w*|election|"
+    r"democrat\w*|republican\w*|password|address|phone number|lives at|school name|social security|"
+    r"police|arrest\w*|crime|drugs?|alcohol|drunk)\b", re.IGNORECASE)
 
 
 def now() -> str:
@@ -191,7 +205,8 @@ class People:
         out = []
         for r in rows:
             c = {**dict(r), "people": json.loads(r["people"]), "turns": json.loads(r["turns"]),
-                 "question": json.loads(r["question"]), "digest": json.loads(r["digest"])}
+                 "question": json.loads(r["question"]), "digest": json.loads(r["digest"]),
+                 "summary": self.summary(r["id"])}
             if name and clean_name(name).lower() not in (n.lower() for n in c["people"]):
                 continue
             out.append(c)
@@ -219,6 +234,50 @@ class People:
         with self.lock, self.db:
             self.db.execute("UPDATE conversations SET digested_at = ?, digest = ? WHERE id = ?",
                             (now() if done else None, json.dumps(digest), cid))
+
+    # ---- visit summaries (visit_summary.py) --------------------------------------------------------
+    def set_summary(self, cid: int, summary: dict, made_by: str = "") -> bool:
+        """Store a visit's summary (cleaned again here, whoever wrote it). False if there is no such visit."""
+        from piper_memory.visit_summary import clean
+        if not self.db.execute("SELECT 1 FROM conversations WHERE id = ?", (cid,)).fetchone():
+            return False
+        s = clean(summary)
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO visit_summaries (conversation_id, summary, piper_said, open, made_by,"
+                            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                            (cid, s["summary"], s["piper_said"], json.dumps(s["open"]), str(made_by)[:60], now()))
+        return True
+
+    def summary(self, cid: int) -> dict | None:
+        """None: not written yet. An empty "summary": nothing to remember."""
+        r = self.db.execute("SELECT * FROM visit_summaries WHERE conversation_id = ?", (cid,)).fetchone()
+        return {"summary": r["summary"], "piper_said": r["piper_said"], "open": json.loads(r["open"])} if r else None
+
+    def unsummarized(self, days: float = 7, limit: int = 20) -> list[dict]:
+        """Recent visits worth a summary that have none, newest first."""
+        from piper_memory.visit_summary import worth_summarizing
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+        ids = [r["id"] for r in self.db.execute(
+            "SELECT id FROM conversations WHERE started_at >= ? AND id NOT IN (SELECT conversation_id FROM visit_summaries)"
+            " ORDER BY started_at DESC", (since,))]
+        return [c for c in (self.conversation(i) for i in ids) if c and worth_summarizing(c["turns"])][:limit]
+
+    def visits(self, name, days: float = 30, limit: int = 8) -> list[dict]:
+        """The last summarized visits with `name`, newest first: [{"when", "summary", "piper_said", "open", "with"}]."""
+        low, at, out = clean_name(name).lower(), datetime.now(timezone.utc), []
+        since = (at - timedelta(days=days)).isoformat(timespec="seconds")
+        for r in self.db.execute("SELECT c.started_at, c.people, s.* FROM visit_summaries s JOIN conversations c"
+                                 " ON c.id = s.conversation_id WHERE s.summary != '' AND c.started_at >= ?"
+                                 " ORDER BY c.started_at DESC", (since,)):
+            names = json.loads(r["people"])
+            if low not in (n.lower() for n in names):
+                continue
+            fresh = len(out) < 2 and at - datetime.fromisoformat(r["started_at"]) <= timedelta(days=OPEN_DAYS)
+            out.append({"when": r["started_at"], "summary": r["summary"], "piper_said": r["piper_said"],
+                        "open": json.loads(r["open"]) if fresh else [], "with": [n for n in names if n.lower() != low]})
+            if len(out) >= limit:
+                break
+        return out
 
     # ---- the one question per visit ---------------------------------------------------------------
     def next_question(self, name, bank: list[dict] | None = None, ask_min_hours: float = 12,
@@ -365,9 +424,10 @@ class People:
                             (" ".join(str(text).split())[:800], now(), clean_name(name)))
 
     # ---- for conversation -------------------------------------------------------------------------
-    def context(self, name, max_facts: int = 8) -> dict | None:
+    def context(self, name, max_facts: int = 8, summary_days: float = 30) -> dict | None:
         """What Piper knows about `name`, for the conversation prompt: the portrait, the most recently
-        confirmed stated facts, what they often ask about, and the last conversation's subject."""
+        confirmed stated facts, what they often ask about, the summaries of their last visits - and, while the last real visit has no
+        summary yet, the first things they said in it."""
         p = self.get(name)
         if not p:
             return None
@@ -375,14 +435,16 @@ class People:
         stated = [f["text"] for f in facts if f["kind"] == "stated"][:max_facts]
         asks = [f["text"] for f in sorted(facts, key=lambda f: -f["times"])
                 if f["kind"] == "observed" and f["times"] >= 2][:4]
-        last = self.conversations(name, limit=1)
+        from piper_memory.visit_summary import worth_summarizing
+        last = [c for c in self.conversations(name, limit=5) if worth_summarizing(c["turns"])]
         last_talk = None
-        if last:
+        if last and last[0]["summary"] is None:
             said = [t["text"] for t in last[0]["turns"] if t["role"] == "person" and t["who"].lower() == p["name"].lower()]
             if said:
                 last_talk = {"when": last[0]["started_at"], "they_said": said[:3]}
         return {"name": p["name"], "first_met": p["first_met"], "visits": p["visits"], "portrait": p["portrait"],
-                "facts": stated, "often_asks_about": asks, "last_talk": last_talk}
+                "facts": stated, "often_asks_about": asks, "last_talk": last_talk,
+                "recent_visits": self.visits(name, summary_days)}
 
     def forget(self, name) -> dict:
         """Everything Piper knows about `name`: their facts, questions, portrait and record, and their
@@ -401,6 +463,7 @@ class People:
                     continue
                 others = [n for n in names if n.lower() != who]
                 if not others:
+                    self.db.execute("DELETE FROM visit_summaries WHERE conversation_id = ?", (r["id"],))
                     self.db.execute("DELETE FROM conversations WHERE id = ?", (r["id"],))
                     removed["conversations"] += 1
                     continue
@@ -410,6 +473,9 @@ class People:
                     q = {}
                 self.db.execute("UPDATE conversations SET people = ?, turns = ?, question = ? WHERE id = ?",
                                 (json.dumps(others), json.dumps(turns), json.dumps(q), r["id"]))
+                # emptied, not deleted: a missing one would be written again from what is left
+                self.db.execute("INSERT OR REPLACE INTO visit_summaries (conversation_id, created_at) VALUES (?, ?)",
+                                (r["id"], now()))
                 removed["redacted"] += 1
             self.db.execute("DELETE FROM people WHERE id = ?", (p["id"],))
         return {"ok": True, **removed}

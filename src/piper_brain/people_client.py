@@ -14,8 +14,10 @@ The Orin's link to what Piper knows about people (kept on piper-mind - piper_mem
 Never raises: with piper-mind unreachable (or people.enabled off) she talks as before, knowing nothing
 new, and nothing is lost - conversations and question outcomes wait in the spool.
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  send_visit() returns the conversation's id; send_summary() adds its summary. forget() sends
+                       what waits in the spool first and is itself spooled while piper-mind is away.
     1.1.0  2026-12-01  self_context(); record_question(..., about="self") for a question about Piper herself.
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
 """
@@ -123,9 +125,31 @@ class PeopleClient:
             return False
         return self._send("/api/conversations", payload)
 
+    def send_visit(self, payload: dict | None) -> int | None:
+        """As send_conversation, but returns the id piper-mind gave it (None: spooled, or nothing to keep)."""
+        if not payload or not self.enabled:
+            return None
+        self.flush()
+        r = self._call("/api/conversations", payload)
+        if r is None:
+            self._spool("/api/conversations", payload)
+            return None
+        return r.get("id") if isinstance(r, dict) else None
+
+    def send_summary(self, cid: int, summary: dict, names=()) -> bool:
+        """The summary of conversation `cid`. Not spooled: the nightly digest writes any that are missing."""
+        r = self._call(f"/api/conversations/{int(cid)}/summary", summary)
+        for n in names:                                    # so the next visit sees it
+            self.forget_cached(n)
+        return bool(isinstance(r, dict) and r.get("ok"))
+
     def forget(self, name: str) -> bool:
         self.forget_cached(name)
-        data = self._call(f"/api/people/{self._name(name)}/forget", {})
+        path = f"/api/people/{self._name(name)}/forget"
+        self.flush()                                       # older visits first, or they'd bring the person back
+        data = self._call(path, {})
+        if data is None and self.on:
+            self._spool(path, {})                          # forgotten as soon as piper-mind is back
         return bool(isinstance(data, dict) and data.get("ok"))
 
     def _send(self, path: str, body: dict) -> bool:

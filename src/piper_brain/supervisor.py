@@ -1,8 +1,11 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.6.1 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.7.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.7.0  2026-12-15  Visit summaries in WHAT YOU KNOW ABOUT: earlier today, the last visits, what she said herself and
+                       what was left open (known_person_text). llm.num_ctx is set (the prompt could be cut off).
+                       context_prompt(user): the same context for "think carefully" (deep_think).
     1.6.1  2026-12-12  compose(): the situation is the last message she reads (it sat at the end of the system
                        prompt, and "q" got "I'm just powering up - how can I assist you?"); no_question=True
                        rejects a line that asks something (goodbyes, shutting down) - the fallback is said.
@@ -32,6 +35,7 @@ import sys
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
 
@@ -149,13 +153,32 @@ def spoken_reply(text: str, max_sentences: int = 3) -> str:
     return " ".join(kept).strip()
 
 
-def _ago(iso: str) -> str:
-    from datetime import datetime, timezone
+def _ago(iso: str, now: datetime | None = None) -> str:
+    """When something was, as people say it, by the local calendar: "earlier today, 9:40 AM", "yesterday"."""
     try:
-        days = (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds() / 86400
+        t = datetime.fromisoformat(iso).astimezone()
     except (TypeError, ValueError):
         return "recently"
-    return "earlier today" if days < 1 else "yesterday" if days < 2 else f"{int(days)} days ago"
+    days = ((now or datetime.now()).astimezone().date() - t.date()).days
+    clock = t.strftime("%I:%M %p").lstrip("0")
+    return f"earlier today, {clock}" if days <= 0 else f"yesterday, {clock}" if days == 1 else f"{days} days ago"
+
+
+def visit_lines(visits: list[dict], now: datetime | None = None, today_max: int = 4, before_max: int = 2) -> list[str]:
+    """Her earlier visits with someone, oldest first: up to `today_max` from today and `before_max` from before.
+    `visits` is newest first, as piper-mind sends them."""
+    today, before = [], []
+    for v in visits or []:
+        when = _ago(v.get("when"), now)
+        (today if when.startswith("earlier today") else before).append((when, v))
+    lines = []
+    for when, v in reversed(today[:today_max] + before[:before_max]):
+        others = f" (with {', '.join(v['with'])} too)" if v.get("with") else ""
+        lines.append(f"- {when[0].upper()}{when[1:]}{others}: {v['summary']}"
+                     + (f" What you said yourself: {v['piper_said']}" if v.get("piper_said") else ""))
+        if v.get("open"):
+            lines.append("  Left open then (it may be settled by now): " + "; ".join(v["open"]))
+    return lines
 
 
 def known_person_text(name: str, ctx: dict) -> str:
@@ -169,9 +192,10 @@ def known_person_text(name: str, ctx: dict) -> str:
         lines.append(f"- {f}")
     if ctx.get("often_asks_about"):
         lines.append("- Often asks you about: " + "; ".join(ctx["often_asks_about"]))
-    last = ctx.get("last_talk")
+    lines += visit_lines(ctx.get("recent_visits"))
+    last = ctx.get("last_talk")                # a visit without a summary (yet)
     if last and last.get("they_said"):
-        lines.append(f"- Last time you talked ({_ago(last.get('when'))}) they said: "
+        lines.append(f"- The last time you talked ({_ago(last.get('when'))}) they said: "
                      + " / ".join(f'"{t[:160]}"' for t in last["they_said"][:3]))
     if not lines:
         return ""
@@ -211,6 +235,7 @@ class PiperSupervisor:
             base_url=llm_cfg["base_url"],
             keep_alive=llm_cfg.get("keep_alive", "2h"),   # Ollama unloads idle models after 5 min,
                                                           #   and reloading took ~80 s on the PC
+            num_ctx=int(llm_cfg.get("num_ctx", 8192)),    # the same everywhere, or Ollama reloads the model
             num_predict=num_predict,                      # spoken replies stay short (and fast)
         )
         try:                                              # qwen3 thinks by default: off for conversation
@@ -319,6 +344,10 @@ class PiperSupervisor:
 
         state["messages"] = state["messages"][-max_turns:]
         return state
+
+    def context_prompt(self, user) -> str:
+        """Everything she knows right now, for a reply to `user` made elsewhere (deep_think)."""
+        return self._context_prompt(user, self._profile(user))
 
     def _context_prompt(self, user, user_context: str = "") -> str:
         """The system prompt with everything Piper knows right now: time, weather, the calendar (for its

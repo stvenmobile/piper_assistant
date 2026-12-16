@@ -11,6 +11,11 @@ Pausing research while someone talks to Piper (the Orin's side of piper_research
 Research and conversation share one Ollama (QUANTUM's RTX 5070) and its 12 GB can't hold both
 models, so without this every question first waited for the research model to be swapped out.
 Never raises; if piper-mind can't be reached, it does nothing and Piper answers as before.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+History:
+    1.1.0  2026-12-15  The chat model is loaded with llm.num_ctx (another size made Ollama load it twice).
+                       researching(): research wants the GPU now, held or not. First version block here.
 """
 import json
 import re
@@ -45,6 +50,7 @@ class ResearchHold:
         self.chat_url = llm_cfg["base_url"].rstrip("/")
         self.chat_model = llm_cfg["model"]
         self.chat_keep_alive = llm_cfg.get("keep_alive", "2h")
+        self.chat_num_ctx = int(llm_cfg.get("num_ctx", 8192))
         self.research_url = (cfg.get("url") or llm_cfg["base_url"]).rstrip("/")
         self.research_model = cfg["model"]
         self.opener = opener or urllib.request.urlopen
@@ -69,8 +75,12 @@ class ResearchHold:
     def active(self) -> bool:
         """Research is running now (not in its scheduled pause, not already held)."""
         s = self.state()
-        return bool(s and s.get("researching") and s.get("phase") in ("explore", "consolidate", None)
-                    and not s.get("held"))
+        return bool(s) and self.researching(s) and not s.get("held")
+
+    def researching(self, s: dict | None = None) -> bool:
+        """Research is in one of its working phases, even if it is held for a conversation just now."""
+        s = s or self.state()
+        return bool(s and s.get("researching") and s.get("phase") in ("explore", "consolidate", None))
 
     def start(self) -> bool:
         """Hold research (and keep holding it until release()). False if piper-mind isn't there."""
@@ -110,7 +120,8 @@ class ResearchHold:
         if self.research_url == self.chat_url and self.research_model != self.chat_model:
             self._call(self.research_url + "/api/generate", {"model": self.research_model, "keep_alive": 0},
                        timeout=30)
-        r = self._call(self.chat_url + "/api/generate", {"model": self.chat_model, "keep_alive": self.chat_keep_alive},
+        r = self._call(self.chat_url + "/api/generate", {"model": self.chat_model, "keep_alive": self.chat_keep_alive,
+                                                            "options": {"num_ctx": self.chat_num_ctx}},
                        timeout=120)
         return r is not None
 

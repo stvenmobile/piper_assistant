@@ -10,12 +10,15 @@ One visit's conversation, collected as it happens, sent to piper-mind when it en
 
 A visit starts with its first line and ends when Piper goes IDLE (main.py calls finish()).
 
-Version 1.0.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.1.0 - created 2026-12-01, last modified 2026-12-15
 History:
+    1.1.0  2026-12-15  drop(name): after "forget me" the visit's own lines go too (it was sent to piper-mind
+                       afterwards, and the person was learned all over again).
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -50,6 +53,15 @@ class ConversationLog:
     def people(self) -> list[str]:
         with self.lock:
             return sorted({t["who"] for t in self.turns if t["role"] == "person" and t["who"] != "Someone"})
+
+    def drop(self, name: str):
+        """Forget `name`'s part of this visit: their lines, Piper's lines that name them, their question."""
+        low = str(name or "").lower()
+        named = re.compile(r"\b" + re.escape(low) + r"\b", re.IGNORECASE)
+        with self.lock:
+            self.turns = [t for t in self.turns if t["who"].lower() != low and not (low and named.search(t["text"]))]
+            if str(self.question.get("person", "")).lower() == low:
+                self.question = {}
 
     def finish(self) -> dict | None:
         with self.lock:

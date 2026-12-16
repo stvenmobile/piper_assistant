@@ -15,13 +15,15 @@ never gets big. If the file can't be written, the dialog carries on in memory (s
 Each line gets a sequence number, so the page asks only for what it hasn't seen yet
 (`since(n)`), and notices when lines it had have already fallen off.
 
-Version 1.1.0 - created 2026-11-29, last modified 2026-11-29
+Version 1.2.0 - created 2026-11-29, last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  forget(name): "forget me" also clears their lines here, in memory and in the file.
     1.1.0  2026-11-29  Persistent: appended to a text file and read back at start-up (restored_upto).
     1.0.0  2026-11-29  First version (memory only).
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -113,6 +115,38 @@ class Transcript:
             line = self._append(who, text, role, at if at is not None else time.time())
             self._write(line)
             return dict(line)
+
+    @staticmethod
+    def _without(rows: list[tuple[str, str]], name: str) -> list[bool]:
+        """Which (who, text) rows stay once `name` is forgotten: not their lines, not Piper's replies to them, nor
+        anything that names them."""
+        low, named = name.lower(), re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
+        keep, with_them = [], False
+        for who, text in rows:
+            if who != "Piper":
+                with_them = who.lower() == low
+            keep.append(not with_them and not named.search(text))
+        return keep
+
+    def forget(self, name: str) -> int:
+        """Remove `name` from the dialog (memory and file). Returns how many lines in memory went."""
+        name = _who(name) if str(name or "").strip() else ""
+        if not name:
+            return 0
+        with self.lock:
+            lines = list(self.lines)
+            keep = self._without([(l["who"], l["text"]) for l in lines], name)
+            self.lines = deque((l for l, k in zip(lines, keep) if k), maxlen=self.lines.maxlen)
+            if self.path is not None and self.path.exists():
+                try:                                     # the file can hold older lines than memory does
+                    rows = [r.split(SEP, 2) for r in self.path.read_text(encoding="utf-8", errors="replace").splitlines()]
+                    rows = [r for r in rows if len(r) == 3]
+                    left = [r for r, k in zip(rows, self._without([(r[1], r[2]) for r in rows], name)) if k]
+                    self.path.write_text("".join(SEP.join(r) + "\n" for r in left), encoding="utf-8")
+                    self.file_lines = len(left)
+                except OSError as e:
+                    print(f"[Vision] Can't clear {name} from the dialog file {self.path}: {e}")
+            return keep.count(False)
 
     def since(self, n: int = 0) -> dict:
         """Lines numbered above n, and the number to ask from next time. `first` is the oldest line

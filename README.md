@@ -344,15 +344,15 @@ conversations, not from Wikipedia (design: `people_design.md` in the Claude proj
   ask her about, then rewrites each changed person's short portrait. Health, money, relationships,
   religion, politics and anything about other people are never kept - the prompt says so, and every
   fact is checked again in code.
-- **In conversation** the supervisor adds what she knows about the person (portrait, facts, what they
-  often ask about, what they said last time), with a rule to use it naturally and invent nothing.
+- **When a visit ends**, the chat model writes a short summary of it (`piper_brain/visit_summarizer.py`, `piper_memory/visit_summary.py`): what it was about, what Piper said herself (an opinion, a promise) and what was left open. During research hours the summary is left to the 05:00 digest, so research gets the GPU back at once. A visit of only a few words gets none. The digest's subject limits apply here too.
+- **In conversation** the supervisor adds what she knows about the person (portrait, facts, what they often ask about, today's earlier visits and the last two before that), with a rule to use it naturally and invent nothing. The last messages themselves carry into a new visit only for the same person, back within `assistant.keep_talk_minutes` (10).
 - **"What do you know about me?"** - she tells you. **"Forget me"** / **"forget everything about me"**
-  deletes the face prints and everything she knows (their lines are removed from shared conversations).
+  deletes the face prints and everything she knows (their lines are removed from shared conversations), and clears them from the dialog page, `log/dialog.txt` and `daily_journal.md` on the Orin.
 - The dashboard's **People** tab shows everything she keeps about anyone; delete a fact, stop a
   question, or forget a person.
 
 Settings: the `people` section of `config.yaml` (`enabled`, `ask_question`, `ask_min_hours`,
-`digest_minutes` ...). Schema v6 adds the tables; the research service migrates the database when it
+`digest_minutes`, `summaries`, `summary_days` ...). Schema v6 adds the tables and v8 the visit summaries; the research service migrates the database when it
 starts (instant - new tables only).
 
 ### 5.5b Piper herself, and quiet by voice

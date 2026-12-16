@@ -12,13 +12,15 @@ piper_vision.client.VisionClient.
                         FORGET {name}
                         TRANSCRIPT {who, role, text}   a line of dialog for the preview page
                             role: "piper" (she said it) or "person" (she heard it)
+                        TRANSCRIPT_FORGET {name}       remove that person from the dialog
 
 New clients get the current PRESENCE straight away. Commands are queued for the vision loop
 (the only thread that touches the camera and the face library); TRANSCRIPT lines go straight into
 the transcript buffer instead, so they keep coming even if the camera stalls.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  TRANSCRIPT_FORGET {name}: that person's lines leave the dialog.
     1.1.0  2026-11-29  TRANSCRIPT lines into self.transcript (the preview page's running dialog).
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -73,6 +75,8 @@ class Hub:
                         continue
                     if msg.get("t") == "TRANSCRIPT":
                         self.transcript.add(msg.get("who"), msg.get("text"), msg.get("role", "person"))
+                    elif msg.get("t") == "TRANSCRIPT_FORGET":
+                        self.transcript.forget(msg.get("name"))
                     else:
                         self.commands.put(msg)
         except OSError:

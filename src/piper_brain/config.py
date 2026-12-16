@@ -4,8 +4,10 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.12.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.13.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.13.0 2026-12-15  llm.num_ctx (8192): the chat prompt was left to Ollama's 4k default. people.summaries,
+                       people.summary_days; assistant.keep_talk_minutes.
     1.12.0 2026-12-12  people.followups_min / followups_max: follow-up questions after her one question.
     1.11.0 2026-12-12  audio.adaptive_threshold, audio.threshold_max_factor: the noise floor follows the background.
     1.10.0 2026-12-12  llm.social_temperature, llm.compose_max_tokens, llm.compose_timeout_s: her own short lines.
@@ -41,6 +43,8 @@ DEFAULTS: dict = {
         "name": "Piper",
         "engaged_timeout_seconds": 20.0,
         "max_conversation_turns": 8,
+        "keep_talk_minutes": 10,          # the last messages carry into a new visit only for the same person,
+                                          #   back within this long (else: a fresh start + the visit summaries)
         "require_known_person": False,    # with vision: only help people Piper knows by name (the
                                           #   meet-a-person skill) - off while research has priority
         "welcome_back_minutes": 10,       # don't re-greet someone who was here this recently
@@ -53,6 +57,8 @@ DEFAULTS: dict = {
         "model": "qwen3:14b",             # all on QUANTUM's 12 GB GPU: ~0.7 s a reply (tools/ollama_bench.py,
                                           #   2026-11-24; llama3.2 3B was as fast but a weaker talker)
         "think": False,                   # qwen3's thinking mode stays off for conversation (speed)
+        "num_ctx": 8192,                  # context window (tokens). Not set, Ollama uses 4k on this GPU and silently cuts
+                                          #   a longer prompt; 8192 still fits qwen3:14b on the 12 GB
         "temperature": 0.4,
         "keep_alive": "2h",               # how long Ollama keeps the model loaded between requests
         # spoken replies: the model ignored "1 to 2 sentences" and once spoke for 2 3/4 minutes,
@@ -266,6 +272,8 @@ DEFAULTS: dict = {
         "spool_dir": "log/conversations", # the Orin keeps conversations here while piper-mind is unreachable
         "context_facts": 8,               # facts about the person put in the conversation prompt
         "context_cache_s": 300,           # the Orin asks piper-mind for them at most this often per person
+        "summaries": True,                # a short summary of each visit, written when it ends (else overnight)
+        "summary_days": 30,               # summaries older than this stay out of the conversation prompt
         "digest_minutes": 30,             # the nightly digest's share of the consolidation, at most
     },
     "calendar": {

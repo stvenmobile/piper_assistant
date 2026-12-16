@@ -17,8 +17,11 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.2.1 - created before 2026-11-24 (see git history), last modified 2026-12-01
+Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.3.0  2026-12-15  Resting topics wake again: the week is counted from the decision to rest them (the event log).
+                       It was counted from topics.updated_at, which every research cycle resets, so none ever woke.
+                       The consolidation log also counts the visit summaries the people digest wrote.
     1.2.1  2026-12-01  The people digest also learns what the owner tells Piper about herself (people.owner).
     1.2.0  2026-12-01  Consolidation starts with the PEOPLE DIGEST (people_digest.py): the day's conversations
                        become facts about the people Piper knows, and their portraits are rewritten.
@@ -219,11 +222,12 @@ class Curator:
         stop_by = min(deadline, time.monotonic() + 60 * float(cfg.get("digest_minutes", 30)))
         try:
             res = PeopleDigest(People(self.mem.db, self.mem.embedder, self.mem.lock), self.r.llm,
-                               owner=str(cfg.get("owner") or "")).run(stop_by)
+                               owner=str(cfg.get("owner") or ""),
+                               summaries=bool(cfg.get("summaries", True))).run(stop_by)
         except Exception as e:                               # never let it stop the rest of consolidation
             self.mem.log("research_error", error=f"people digest: {type(e).__name__}: {e}"[:200])
             return {"errors": 1}
-        if res.get("conversations") or res.get("errors"):
+        if res.get("conversations") or res.get("errors") or res.get("summaries"):
             self.mem.log("people_digested", **res)
         return res
 
@@ -245,6 +249,13 @@ class Curator:
             out.append(group)
         return out
 
+    def _resting_since(self, t: dict) -> datetime:
+        """When `t` was last put to rest (the decision in the event log); rested some other way: its last change."""
+        row = self.mem.db.execute(
+            "SELECT ts FROM events WHERE kind = 'topic_decision' AND json_extract(data, '$.action') = 'rest'"
+            " AND json_extract(data, '$.topic') = ? ORDER BY id DESC LIMIT 1", (t["name"],)).fetchone()
+        return datetime.fromisoformat(row["ts"] if row else t["updated_at"])
+
     def topic_decisions(self) -> list[dict]:
         r, mem, decisions = self.r, self.mem, []
         now = datetime.now(timezone.utc)
@@ -256,7 +267,7 @@ class Curator:
             open_q = r.open_questions(t["id"])
             stalled = sum(1 for e in eps if e["outcome"] == "stalled")
             if t["status"] == "resting":
-                if (now - datetime.fromisoformat(t["updated_at"])).days >= 7:
+                if (now - self._resting_since(t)).days >= 7:
                     mem.update_topic(t["id"], status="active")
                     self._decide(decisions, "wake", t["name"], "rested for a week - worth another look")
                 continue

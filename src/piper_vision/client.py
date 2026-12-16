@@ -8,8 +8,9 @@ waiting for them. Never raises; `connected` says whether vision is actually ther
 It also sends the running dialog to the vision preview page (`transcript`); lines said while
 vision isn't connected yet are kept (the last 50) and sent when it is.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  forget_dialog(): "forget me" clears their lines from the preview page's dialog.
     1.1.0  2026-11-29  transcript(): dialog lines for the preview page.
     1.0.0  -           earlier work, unversioned (git history)
 """
@@ -106,6 +107,13 @@ class VisionClient:
         with self.lock:
             self.pending.append(msg)
         self._flush()
+
+    def forget_dialog(self, name: str) -> bool:
+        """Remove `name` from the running dialog. False if vision isn't there to do it."""
+        if not self.enabled:
+            return False
+        self._flush()
+        return self._send({"t": "TRANSCRIPT_FORGET", "name": name})
 
     def _flush(self):
         with self.lock:

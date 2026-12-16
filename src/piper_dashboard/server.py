@@ -13,6 +13,7 @@ reports - and the reports saved on this machine. It works without the memory dat
 
 The People tab and the Orin use the people endpoints: GET /api/people, /api/people/<name>,
 /api/people/<name>/context, /api/people/<name>/next_question; POST /api/conversations (a finished visit),
+/api/conversations/<id>/summary (what to remember of it),
 /api/people/<name>/question (what happened to the one question), /api/people/<name>/forget,
 /api/people/facts/<id>/delete, /api/people/questions/<id>/retire. These write to the people tables with
 short-lived connections of their own.
@@ -20,8 +21,9 @@ short-lived connections of their own.
 Piper herself: GET /api/self (dashboard), /api/self/context (the Orin); POST /api/self/facts/<id>/delete,
 /api/self/questions/<id>/retire.
 
-Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-01
+Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
 History:
+    1.4.0  2026-12-15  POST /api/conversations/<id>/summary; the People tab shows each visit's summary.
     1.3.0  2026-12-01  Self endpoints (piper_memory/self_store.py).
     1.2.0  2026-12-01  People endpoints (piper_memory/people.py).
     1.1.0  2026-11-25  Health endpoints: GET /api/health, /api/health/report; POST /api/health/live,
@@ -133,6 +135,9 @@ class Dashboard:
             return api.research_hold_request(self.path, release=True)
         if route == "/api/conversations":                                # a finished visit, from the Orin
             return api.add_conversation(self.path, body)
+        m = re.fullmatch(r"/api/conversations/(\d+)/summary", route)
+        if m:
+            return api.add_visit_summary(self.path, int(m.group(1)), body)
         m = re.fullmatch(r"/api/self/facts/(\d+)/delete", route)
         if m:
             return {"ok": api.delete_self_fact(self.path, int(m.group(1)))}

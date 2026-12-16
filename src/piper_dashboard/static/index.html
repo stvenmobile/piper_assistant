@@ -916,7 +916,8 @@ async function loadPerson(name) {
       <td>${esc(q.answer || "")}</td><td>${q.status === "open" ? `<a href="#" data-retire="${q.id}">don't ask</a>` : ""}</td></tr>`).join("")}</tbody></table>
     <h2 style="margin-top:14px">Recent conversations</h2>
     ${p.conversations.map(c => `<details><summary>${new Date(c.started_at).toLocaleString()} · ${c.turns.length} lines
-      ${c.digested_at ? "" : '<span class="chip">not digested yet</span>'}</summary>
+      ${c.digested_at ? "" : '<span class="chip">not digested yet</span>'}
+      ${c.summary && c.summary.summary ? `<br><span class="muted">${esc([c.summary.summary, c.summary.piper_said].filter(Boolean).join(" "))}${c.summary.open.length ? " Left open: " + esc(c.summary.open.join("; ")) : ""}</span>` : ""}</summary>
       <div style="margin:6px 0 10px">${c.turns.map(t => `<div><b>${esc(t.who)}:</b> ${esc(t.text)}</div>`).join("")}</div></details>`).join("")
       || '<span class="muted">None.</span>'}
     <p style="margin-top:14px"><button id="peForget">Forget ${esc(p.name)} entirely</button></p></div>`;

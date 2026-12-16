@@ -10,8 +10,12 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.6.3 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.7.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
+    1.7.0  2026-12-15  Visit summaries: when a visit ends it goes to piper-mind with a short summary
+                       (visit_summarizer.py), also when Piper is shut down mid-visit (it was lost). A new visit starts
+                       without the last person's messages (state.start_visit). "Think carefully" gets her full
+                       context. "Forget me" also clears the visit itself, the dialog page and the journal.
     1.6.3  2026-12-15  --verbose / -v: show the listener's "Ignored noise" lines, now left out of the log.
     1.6.2  2026-12-12  A smile instead of words: when the model answers a closing pleasantry with (smile)
                        (supervisor nonverbal "smile"), she says nothing and the face smiles.
@@ -76,12 +80,13 @@ from piper_brain.config import CONFIG
 from piper_brain.quick_responder import QuickResponder
 from piper_brain.research_hold import ResearchHold, just_attention
 from piper_brain.supervisor import PiperSupervisor, PiperBrainState
-from piper_brain.state import AgentState, create_initial_state, append_and_truncate_message
+from piper_brain.state import AgentState, create_initial_state, append_and_truncate_message, start_visit
 from piper_brain.journal import ActivityJournal
 from piper_brain.conversation_log import ConversationLog
 from piper_brain.people_client import PeopleClient
 from piper_brain.modes import is_go_quiet, is_return
 from piper_brain.self_model import SelfModel
+from piper_brain.visit_summarizer import finish_visit
 from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
@@ -108,9 +113,9 @@ def set_status(state: AgentState, status: str, mood: str = "neutral"):
     expression.assistant(status, mood)
     if status == "IDLE":
         research.release()                  # the conversation is over: research carries on
-        payload = conversation.finish()     # ... and goes to piper-mind, to learn from tonight
+        payload = conversation.finish()     # ... and goes to piper-mind, with a summary for next time
         if payload:
-            threading.Thread(target=people.send_conversation, args=(payload,), daemon=True).start()
+            threading.Thread(target=finish_visit, args=(payload, people, research), daemon=True).start()
 
 
 def make_speaker():
@@ -195,6 +200,8 @@ def main():
     # she doesn't know by name - piper_skills/meet_person.py). Without it, the old default.
     vision = VisionClient()
     active_user = None
+    journal.who = lambda: active_user if state["status"] != "IDLE" else None
+    KEEP_TALK_S = 60 * float(CONFIG["assistant"]["keep_talk_minutes"])
     quiet = False                         # "Piper, please go quiet" until "Piper, I have a question"
 
     def line(situation: str, fallback: str, must_include: str | None = None, no_question: bool = False) -> str:
@@ -206,6 +213,19 @@ def main():
     def heard_by_name() -> str:
         p = vision.who()
         return p["who"] if p["present"] and p["who"] else (active_user or "Someone")
+
+    def visit_starts(who: str | None):
+        """Someone starts talking to her: only their own recent messages stay in the conversation."""
+        start_visit(state, who, time.time() - state["last_interaction_time"], KEEP_TALK_S)
+
+    def forget_traces(name: str):
+        """After "forget me": what this machine still holds of `name` (piper-mind has deleted its part)."""
+        conversation.drop(name)                        # or this visit would be sent, and teach her them again
+        state["messages"], state["messages_with"] = [], None
+        supervisor.recent.clear()
+        journal.forget(name)
+        if not vision.forget_dialog(name):
+            print(f"[People] Couldn't clear {name} from the dialog page (vision isn't running)")
 
     def logged(listen):
         def wrapper(*a, **k):
@@ -315,6 +335,7 @@ def main():
         welcome back listens for longer (welcome_listen_minutes) - the face shows it, no words."""
         nonlocal active_user
         active_user = name
+        visit_starts(name)
         if research.start():                        # she'll likely be asked something: hold research
             threading.Thread(target=research.swap_in_chat_model, daemon=True).start()
         set_status(state, "ENGAGED")
@@ -334,6 +355,7 @@ def main():
     talk(state, line("You've just started up and are ready to listen. Say so in a few words - nobody in "
                      "particular is in front of you.", "Piper assistant is online and ready."), "warm")
     set_status(state, "IDLE")
+    first_turn = False                          # the first thing said after the wake word
     farewell_said = False                       # a voice "shut down" already said goodbye
 
     while running:
@@ -361,6 +383,7 @@ def main():
                 print("\n[State Transition] QUIET -> ENGAGED")
                 journal.log("STATE", "QUIET -> ENGAGED", f"'{raw_text}'")
                 set_status(state, "ENGAGED")
+                visit_starts(heard_by_name())
                 state["last_interaction_time"] = time.time()
                 pause_research("")
                 say(line("You'd been asked to stay quiet, and now someone says they have a question. Tell them "
@@ -385,6 +408,8 @@ def main():
                     journal.log("STATE", "IDLE -> ENGAGED", f"Wake-word triggered with: '{raw_text}'")
                     # (no chime: the mouth's listening symbol shows she heard her name)
                     set_status(state, "ENGAGED")
+                    visit_starts(heard_by_name())
+                    first_turn = True                  # the gate below may know better who it is
                     state["last_interaction_time"] = time.time()
 
                     # Strip wake phrase to isolate actual command if spoken together
@@ -440,6 +465,10 @@ def main():
             go_ahead, name = meet.gate(user_text)
             if name:
                 active_user = name
+                if first_turn:
+                    visit_starts(name)
+                state["messages_with"] = name
+            first_turn = False
             if not go_ahead:
                 pending = gtk.take_pending() if name else None   # met them; they answered her question with one
                 if name:
@@ -452,7 +481,9 @@ def main():
                 print(f"\n[User]: {user_text}")
             if meet.handle_command(user_text, active_user):
                 if is_forget_request(user_text):
-                    active_user = None
+                    forgotten, active_user = active_user, None
+                    if forgotten:
+                        forget_traces(forgotten)
                     set_status(state, "IDLE")
                 else:
                     set_status(state, "ENGAGED")
@@ -508,7 +539,9 @@ def main():
                 set_status(state, "PROCESSING")
                 journal.log("INTENT_DEEP", f"Thinking carefully about '{deep_q}'")
                 t_deep = time.time()
-                deep_reply = deep_think.answer(deep_q, state["messages"][:-1], supervisor.system_prompt.content)
+                deep_reply = deep_think.answer(deep_q, state["messages"][:-1],
+                                               supervisor.context_prompt(
+                                                   active_user or ("Steve" if not meet.active() else None)))
                 if deep_reply:
                     print(f"[Piper (Deep, {time.time() - t_deep:.1f} s)]: {deep_reply}")
                     journal.log("REPLY_DEEP", f"Generated: '{deep_reply}'")
@@ -570,6 +603,7 @@ def main():
     print("--- Shutting Down Piper Assistant ---")
     journal.log("SYSTEM", "Piper assistant terminated.")
     research.release()
+    people.send_visit(conversation.finish())    # stopped mid-visit: keep it (its summary is written overnight)
     if not farewell_said:                       # stopped from the keyboard: say goodbye once
         speaker.speak(line("You are being shut down right now - powering OFF, not starting up. Say a short "
                            "goodbye - no question.", "Goodbye.", no_question=True))

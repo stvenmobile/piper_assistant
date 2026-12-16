@@ -101,12 +101,15 @@ def listener(monkeypatch):
     sys.modules.pop("piper_audio.listener", None)
 
 
-def test_listener_drops_printer_noise_and_learns_from_it(listener, capsys):
+@pytest.mark.parametrize("verbose", [False, True])
+def test_listener_drops_printer_noise_and_learns_from_it(listener, capsys, verbose):
+    listener.verbose = verbose
     listener.model.segments = [seg(PRINTER[0], cr=4.0)]
     audio = np.zeros(48000 * 3, dtype=np.int16)
     assert listener._transcribe_buffer(audio, [700.0] * 30) == ""   # a 3 s burst
     assert listener.energy_threshold == pytest.approx(1050)
-    assert "Ignored noise" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert ("Ignored noise" in out) == verbose and "Noise floor raised" in out      # the floor is always logged
 
 
 def test_listener_short_doubtful_sound_does_not_raise_the_floor(listener):

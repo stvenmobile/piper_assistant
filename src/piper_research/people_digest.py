@@ -17,11 +17,15 @@ is checked here (category, speaker, and a word list) - what's dropped is counted
      question about herself. Kept in self_facts (self_store.py); an address finer than a town or a
      room is dropped.
 
+  4. THE VISITS without a summary (they ended while research had the GPU, or the chat model was away):
+     written now, the newest first (visit_summary.py).
+
 A conversation that fails (the model unreachable, bad output) is tried again the next night; after
 MAX_ATTEMPTS it is marked digested with the error, so one bad visit can't block the rest.
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
 History:
+    1.2.0  2026-12-15  Step 4: summaries for recent visits that have none (visit_summary.py).
     1.1.0  2026-12-01  Step 3: what the owner tells Piper about herself (self facts).
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
 """
@@ -30,23 +34,14 @@ from __future__ import annotations
 import re
 import time
 
-from piper_memory.people import People
+from piper_memory import visit_summary
+from piper_memory.people import SENSITIVE, People
 from piper_memory.schema import FACT_CATEGORIES, SELF_CATEGORIES
 from piper_memory.self_store import SelfStore
 from piper_research.llm import LLMError
 
 MAX_ATTEMPTS = 3
 MAX_CHARS = 9000                 # transcript sent to the model (the newest part if longer)
-
-# a fact mentioning any of these is never stored, whatever the model says
-SENSITIVE = re.compile(
-    r"\b(health|ill|illness|sick|disease|diagnos\w*|doctor|hospital|medic\w*|surgery|therap\w*|pregnan\w*|"
-    r"depress\w*|anxiety|disorder|disab\w*|allerg\w*|weight|diet\w*|"
-    r"money|salary|income|wage|debt|loan|mortgage|rent|bank|savings|afford|broke|"
-    r"girlfriend|boyfriend|wife|husband|partner|dating|divorc\w*|married|marriage|crush|sex\w*|"
-    r"relig\w*|church|mosque|synagogue|pray\w*|god|faith|politic\w*|vote\w*|election|"
-    r"democrat\w*|republican\w*|password|address|phone number|lives at|school name|social security|"
-    r"police|arrest\w*|crime|drugs?|alcohol|drunk)\b", re.IGNORECASE)
 
 DIGEST = """You keep a household robot's memory of the people she talks to. From one conversation, list
 what each person said about THEMSELVES that is worth remembering, and the subjects they asked the
@@ -148,17 +143,18 @@ def transcript(conv: dict) -> str:
 
 
 class PeopleDigest:
-    def __init__(self, people: People, llm, think: bool = False, owner: str = ""):
+    def __init__(self, people: People, llm, think: bool = False, owner: str = "", summaries: bool = True):
         self.people = people
         self.llm = llm
         self.think = think
+        self.summaries = summaries
         self.owner = (owner or "").strip()
         self.me = SelfStore(people.db, people.lock)
 
     def run(self, deadline: float | None = None, limit: int = 50) -> dict:
         """Digest what's waiting, until `deadline` (time.monotonic()). Returns counts."""
         out = {"conversations": 0, "facts": 0, "confirmed": 0, "updated": 0, "dropped": 0, "portraits": 0,
-               "self_facts": 0, "errors": 0}
+               "self_facts": 0, "summaries": 0, "errors": 0}
         changed: set[str] = set()
         for conv in self.people.undigested(limit):
             if deadline is not None and time.monotonic() >= deadline:
@@ -183,6 +179,17 @@ class PeopleDigest:
                     out["portraits"] += 1
             except LLMError:
                 out["errors"] += 1
+        for conv in self.people.unsummarized() if self.summaries else []:
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            try:
+                reply = self.llm.json(visit_summary.PROMPT, visit_summary.request(conv), visit_summary.SCHEMA,
+                                      think=self.think)
+            except LLMError:
+                out["errors"] += 1
+                continue                                     # tried again tomorrow, for a week
+            self.people.set_summary(conv["id"], reply, made_by=getattr(self.llm, "model", ""))
+            out["summaries"] += 1
         return out
 
     def digest(self, conv: dict) -> dict:
