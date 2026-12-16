@@ -5,8 +5,10 @@ script an ordinary program could edit) and registers the daily 4 AM task. Safe t
 changing backup.ps1 or excludes.txt in the repo: it copies them again and updates the task. It also lets
 you (the user running it) start the task without admin rights, for Piper's "back up now".
 
-Version 1.1.0 - created 2026-12-12, last modified 2026-12-16
+Version 1.1.1 - created 2026-12-12, last modified 2026-12-16
 History:
+    1.1.1  2026-12-16  Fix: the permission was skipped when your SID was only the task's group (G:...), so
+                       "back up now" got "Access is denied". It now looks for an actual permission entry.
     1.1.0  2026-12-16  The installing user may read and start the task (Quantum tools runs as that user).
 
     Run in an elevated PowerShell (Run as administrator):
@@ -44,10 +46,16 @@ $svc = New-Object -ComObject Schedule.Service; $svc.Connect()
 $task = $svc.GetFolder("\").GetTask($TaskName)
 $sd = $task.GetSecurityDescriptor(0xF)
 $ace = "(A;;GRGX;;;$sid)"
-if ($sd -notmatch [regex]::Escape($sid)) {
+# Your SID can also appear as the task's owner (O:) or group (G:), so look for a permission entry: "(A;...;<sid>)"
+if ($sd -notmatch ("\(A;[^)]*;" + [regex]::Escape($sid) + "\)")) {
     $i = $sd.IndexOf("S:")                       # ACEs go in the D: part, before any S: part
     $sd = $(if ($i -ge 0) { $sd.Insert($i, $ace) } else { $sd + $ace })
     $task.SetSecurityDescriptor($sd, 0)
+}
+if ($task.GetSecurityDescriptor(0xF) -match ("\(A;[^)]*;" + [regex]::Escape($sid) + "\)")) {
+    Write-Host "You ($env:USERNAME) may read and start the task (for Piper's 'back up now')."
+} else {
+    Write-Host "Couldn't give $env:USERNAME permission to start the task - 'back up now' will be refused." -ForegroundColor Yellow
 }
 
 Write-Host "Installed. Scripts in $Base; task '$TaskName' runs daily at 4:00 AM."
