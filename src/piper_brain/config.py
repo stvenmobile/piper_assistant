@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.15.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.15.1 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.15.1 2026-12-16  vision.follow.gain 0.6 -> 0.35: with camera lag the head overshot and swung.
     1.15.0 2026-12-16  mail.move, PIPER_MAIL_MOVE: the mail sorter files junk instead of only reporting it.
     1.14.0 2026-12-16  mail section (piper_mail).
     1.13.0 2026-12-15  llm.num_ctx (8192): set here, so it no longer depends on QUANTUM's OLLAMA_CONTEXT_LENGTH. people.summaries,
@@ -143,7 +144,7 @@ DEFAULTS: dict = {
             "speed": 1500,                # servo steps/s (~130 deg/s) and acceleration (x100 steps/s^2)
             "acc": 40,
             "rate_hz": 10,                # follow updates per second
-            "gain": 0.6,                  # fraction of the error corrected per update
+            "gain": 0.35,                 # fraction of the error corrected per update (0.6 overshot with camera lag)
             "deadband_deg": 2.5,          # don't chase errors smaller than this
             "max_step_deg": 12,
             "tilt_ratio": 1.0,            # tilt servo degrees per degree of head tilt near level (robot linkage ~1; test stand was 1.6)

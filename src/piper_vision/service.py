@@ -11,8 +11,10 @@ into a face print and compared with the people Piper has met (faces/, never in g
 present goes to the assistant over the vision hub (hub.py); the assistant asks strangers their
 name and sends back ENROLL, and the next few good looks are stored under that name.
 
-Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-11-29
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.4.0  2026-12-16  The head is steered only by a face seen in the current frame (follow.py 1.1.0): no more swinging
+                       back and forth past a person who is sitting still.
     1.3.0  2026-11-29  The dialog is kept in vision.transcript_file and read back at start-up.
     1.2.0  2026-11-29  The preview page shows the running dialog (vision.transcript_lines lines, from the hub).
     1.1.0  2026-11-29  Follows with pan only when the head has no tilt servo (servos.has_tilt False).
@@ -208,7 +210,8 @@ def main():
                 h_err, v_err = tracker.angles(target) if target is not None else (None, None)
                 if v_err is not None and not servos.has_tilt:
                     v_err = 0.0                                                # pan-only head: no tilt to chase
-                goal = follower.update(now, pos[0], pos[1], h_err, v_err)
+                goal = follower.update(now, pos[0], pos[1], h_err, v_err,
+                                       fresh=target is None or target.box is not None)
                 if goal is not None:
                     if target is None:
                         servos.move(*goal, speed=400, acc=10)                # going home: slowly
