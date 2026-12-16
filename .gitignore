@@ -20,6 +20,7 @@ ENV/
 *.gguf
 models/
 checkpoints/
+ollama_bench_*.txt
 
 # Obsidian Intermediate Indices & Local Workspace Cache
 .obsidian/workspace*
