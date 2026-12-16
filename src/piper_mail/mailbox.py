@@ -1,14 +1,19 @@
 """
-Reading a Gmail inbox over IMAP - and only reading. The inbox is opened read-only and messages are fetched with
-BODY.PEEK, so nothing can be moved, deleted or marked as read from here.
+A Gmail inbox over IMAP. Opened read-only unless write=True; messages are fetched with BODY.PEEK, so they stay unread.
 
     with Mailbox(address, app_password) as box:
         for msg in box.unread(days=3, skip=known_ids, limit=50): ...
+    with Mailbox(address, app_password, write=True) as box:
+        box.file(ids, "junk")           inbox -> [AI] Junk (the label is made if it isn't there)
+        box.put_back(ids, "junk")       [AI] Junk -> inbox
+
+Those two moves are all it can do to mail: FOLDERS is the complete list of places, and there is no delete here.
 
 A message is {"id", "from", "subject", "date", "auth", "bulk", "text"}: `id` is Gmail's own permanent number for it.
 
-Version 1.0.0 - created 2026-12-16, last modified 2026-12-16
+Version 1.1.0 - created 2026-12-16, last modified 2026-12-16
 History:
+    1.1.0  2026-12-16  Mailbox(write=True): file() into the two [AI] folders, put_back() to the inbox; nothing else.
     1.0.0  2026-12-16  First version (test case).
 """
 from __future__ import annotations
@@ -21,6 +26,7 @@ import re
 
 HOST = "imap.gmail.com"
 MAX_BYTES = 200_000             # of each message: enough for its text, not its attachments
+FOLDERS = {"junk": "[AI] Junk", "potential": "[AI] Potential Junk"}         # Gmail labels
 MAX_TEXT = 3000                 # characters the model sees
 
 
@@ -68,14 +74,15 @@ def parse(gmail_id: str, raw: bytes) -> dict:
 
 
 class Mailbox:
-    def __init__(self, address: str, password: str, connect=imaplib.IMAP4_SSL):
+    def __init__(self, address: str, password: str, connect=imaplib.IMAP4_SSL, write: bool = False):
+        self.write = write
         self.address, self.password, self.connect = address, password.replace(" ", ""), connect
 
     def __enter__(self):
         self.imap = self.connect(HOST, timeout=60)
         try:
             self.imap.login(self.address, self.password)
-            self._ok(self.imap.select("INBOX", readonly=True))
+            self._ok(self.imap.select("INBOX", readonly=not self.write))
         except BaseException:
             self.imap.shutdown()
             raise
@@ -96,10 +103,18 @@ class Mailbox:
 
     def unread(self, days: int = 3, skip=(), limit: int = 50):
         """Unread inbox messages of the last `days`, newest first, without those in `skip`."""
+        for uid, gid in [x for x in self.unread_ids(days) if x[1] not in skip][:limit]:
+            data = self._ok(self.imap.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{MAX_BYTES}>)"))
+            raw = next((x[1] for x in data if isinstance(x, tuple)), None)
+            if raw:                                     # (None: deleted a moment ago)
+                yield parse(gid, raw)
+
+    def unread_ids(self, days: int) -> list[tuple[int, str]]:
+        """(uid, Gmail id) of the unread inbox messages of the last `days`, newest first."""
         data = self._ok(self.imap.uid("SEARCH", "X-GM-RAW", f'"is:unread newer_than:{int(days)}d"'))
         uids = (data[0] or b"").split()
         if not uids:
-            return
+            return []
         ids = []
         for i in range(0, len(uids), 200):
             for item in self._ok(self.imap.uid("FETCH", b",".join(uids[i:i + 200]).decode(), "(X-GM-MSGID)")):
@@ -107,9 +122,44 @@ class Mailbox:
                 uid, gid = re.search(rb"UID (\d+)", line), re.search(rb"X-GM-MSGID (\d+)", line)
                 if uid and gid:
                     ids.append((int(uid.group(1)), gid.group(1).decode()))
-        todo = [(u, g) for u, g in sorted(ids, reverse=True) if g not in skip][:limit]
-        for uid, gid in todo:
-            data = self._ok(self.imap.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{MAX_BYTES}>)"))
-            raw = next((x[1] for x in data if isinstance(x, tuple)), None)
-            if raw:                                     # (None: deleted a moment ago)
-                yield parse(gid, raw)
+        return sorted(ids, reverse=True)
+
+    # ---- the two moves (write=True) ----------------------------------------------------------------
+    def file(self, ids, folder: str, days: int = 3) -> list[str]:
+        """Move these unread inbox messages to FOLDERS[folder]; returns the ids that are no longer in the inbox.
+        One that has been read or taken away meanwhile is left as it is."""
+        label, wanted = FOLDERS[folder], set(ids)
+        here = {g: u for u, g in self.unread_ids(days) if g in wanted}
+        if not here:
+            return []
+        if not any(self._ok(self.imap.list('""', f'"{label}"'))):
+            self._ok(self.imap.create(f'"{label}"'))
+        self._move(here.values(), label)
+        # ask the mailbox itself, not Gmail's search, which can lag behind a move
+        left = (self._ok(self.imap.uid("SEARCH", "UID", ",".join(map(str, here.values()))))[0] or b"").split()
+        return [g for g, u in here.items() if str(u).encode() not in left]
+
+    def put_back(self, ids, folder: str) -> list[str]:
+        """Move these from FOLDERS[folder] to the inbox; returns the ids that were still there."""
+        label = FOLDERS[folder]
+        if not any(self._ok(self.imap.list('""', f'"{label}"'))):
+            return []
+        self._ok(self.imap.select(f'"{label}"', readonly=not self.write))
+        try:
+            here = {}
+            for g in ids:
+                found = (self._ok(self.imap.uid("SEARCH", "X-GM-MSGID", str(int(g))))[0] or b"").split()
+                if found:
+                    here[g] = int(found[0])
+            if here:
+                self._move(here.values(), "INBOX")
+            return list(here)
+        finally:
+            self._ok(self.imap.select("INBOX", readonly=not self.write))
+
+    def _move(self, uids, target: str):
+        if not self.write or target not in (*FOLDERS.values(), "INBOX"):
+            raise PermissionError(f"not allowed to move mail to {target}")
+        uids = sorted(uids)
+        for i in range(0, len(uids), 100):
+            self._ok(self.imap.uid("MOVE", ",".join(map(str, uids[i:i + 100])), f'"{target}"'))

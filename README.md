@@ -178,7 +178,7 @@ piper_assistant/
 │   ├── piper_skills/        spoken skills: meeting people, face tests
 │   ├── piper_memory/        research memory: SQLite store, embeddings, concept graph, seeds
 │   ├── piper_research/      research: the loop, synthesis, the daily rhythm, mastery (section 5.5)
-│   ├── piper_mail/          the mail sorter on piper-mind, report only (section 5.5c)
+│   ├── piper_mail/          the mail sorter on piper-mind (section 5.5c)
 │   ├── piper_dashboard/     web view of the research memory; its actions are requests (section 5.6)
 │   ├── piper_geometry/      research: residual-stream extraction (continues in curious-george)
 │   └── piper_tools/         research: Obsidian vault and reading-dashboard builders
@@ -374,14 +374,14 @@ starts (instant - new tables only).
   The microphone stays open for that; `--quiet` / `start_quiet.sh` still keeps it closed (only a
   restart ends that one).
 
-### 5.5c The mail sorter (test case, report only)
+### 5.5c The mail sorter (test case)
 
-`src/piper_mail/` runs on piper-mind every 15 minutes (`piper-mail.timer`) and reads the unread inbox mail of the Gmail accounts in `data/mail/accounts.yaml`. For each message it decides: `[AI] Junk` (an obvious advertisement or political fundraising), `[AI] Potential Junk`, or stays in the inbox. **For now it only writes its decisions down**; the inbox is opened read-only. It replaces the Apps Script in `E:\Projects\EmailAssistant`.
+`src/piper_mail/` runs on piper-mind every 15 minutes (`piper-mail.timer`) and reads the unread inbox mail of the Gmail accounts in `data/mail/accounts.yaml`. For each message it decides: move to `[AI] Junk` (an obvious advertisement or political fundraising), move to `[AI] Potential Junk`, or leave in the inbox. Moved mail stays unread and **nothing is ever deleted**. `PIPER_MAIL_MOVE=false` in `.env` makes it only report. It replaces the Apps Script in `E:\Projects\EmailAssistant`.
 
 - The **whitelist** has the last word: a sender on it whom Gmail confirmed as genuine stays in the inbox. An entry is an exact address or a domain.
 - Otherwise Piper's chat model says what kind of message it is, and the code picks the folder (`classify.py`). Senders in `mail.mixed_senders` (Amazon) are never put in Junk.
 - It waits while research is working or someone is talking to Piper. If anything fails, the message is left alone.
-- `service.py --check` tests the setup, `--report 7` shows a week of decisions. Only sender, subject and reason are stored.
+- `service.py --check` tests the setup, `--report 7` shows a week of decisions, `--undo` puts the last day's moves back in the inbox, and `--redo` judges unmoved mail again after a whitelist change. Mail you put back in the inbox yourself is not moved again. Only sender, subject and reason are stored.
 
 ### 5.6 Dashboard
 

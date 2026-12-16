@@ -1,7 +1,7 @@
 """
 The mail sorter (piper_mail): the whitelist, the folders, read-only IMAP, and leaving mail alone when things fail.
 
-Version 1.0.0 - created 2026-12-16, last modified 2026-12-16
+Version 1.1.0 - created 2026-12-16, last modified 2026-12-16
 """
 import imaplib
 import io
@@ -101,11 +101,11 @@ def test_parse_html_links_encodings_and_bulk():
 
 
 class FakeIMAP:
-    """Refuses anything that could change the mailbox."""
-    box = {}
+    """Gmail's side: folders of {uid: raw}. Refuses anything but reading and the moves we allow."""
+    folders, seen, log = {}, set(), []
 
     def __init__(self, host, timeout=None):
-        self.log = []
+        self.cur, self.readonly = None, True
 
     def login(self, user, password):
         assert " " not in password
@@ -113,8 +113,16 @@ class FakeIMAP:
             raise imaplib.IMAP4.error("bad credentials")
 
     def select(self, name, readonly=False):
-        assert readonly
-        return "OK", [b"1"]
+        self.cur, self.readonly = name.strip('"'), readonly
+        return ("OK", [b"1"]) if self.cur in self.folders else ("NO", [b"no such folder"])
+
+    def list(self, ref, name):
+        return "OK", [b"x" if name.strip('"') in self.folders else None]
+
+    def create(self, name):
+        assert not self.readonly
+        self.folders[name.strip('"')] = {}
+        return "OK", [b""]
 
     def shutdown(self):
         pass
@@ -122,22 +130,39 @@ class FakeIMAP:
     logout = shutdown
 
     def uid(self, command, *args):
-        assert command in ("SEARCH", "FETCH")
+        box = self.folders[self.cur]
+        if command == "SEARCH" and args[0] == "X-GM-MSGID":
+            return "OK", [b" ".join(str(u).encode() for u in box if f"{u}000" == args[1])]
+        if command == "SEARCH" and args[0] == "UID":
+            return "OK", [b" ".join(str(u).encode() for u in box if str(u) in args[1].split(","))]
         if command == "SEARCH":
-            return "OK", [b" ".join(str(u).encode() for u in self.box)]
+            assert "is:unread" in args[1]
+            return "OK", [b" ".join(str(u).encode() for u in box if u not in self.seen)]
+        if command == "MOVE":
+            assert not self.readonly
+            target = args[1].strip('"')
+            assert target in ("INBOX", "[AI] Junk", "[AI] Potential Junk")
+            for u in map(int, args[0].split(",")):
+                self.folders[target][u] = box.pop(u)
+            self.log.append(target)
+            return "OK", [b""]
+        assert command == "FETCH"
         if "MSGID" in args[1]:
-            return "OK", [f"{u} (X-GM-MSGID {u}000 UID {u})".encode() for u in self.box]
+            return "OK", [f"{u} (X-GM-MSGID {u}000 UID {u})".encode() for u in box if str(u) in args[0].split(",")]
         assert "PEEK" in args[1]
-        return "OK", [(b"x", self.box[int(args[0])]), b")"]
+        return "OK", [(b"x", box[int(args[0])]), b")"]
 
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     (tmp_path / "w.csv").write_text("bank.com\n")
-    monkeypatch.setattr(FakeIMAP, "box", {1: raw(), 2: raw("Bank <a@bank.com>", "Statement", auth=PASS), 3: raw(subject="More")})
+    monkeypatch.setattr(FakeIMAP, "folders", {"INBOX": {
+        1: raw(), 2: raw("Bank <a@bank.com>", "Statement", auth=PASS), 3: raw(subject="More")}})
+    monkeypatch.setattr(FakeIMAP, "seen", set())
+    monkeypatch.setattr(FakeIMAP, "log", [])
     acc = {"address": "Me@gmail.com", "app_password": "ab cd", "whitelist": "w.csv"}
     db = service.open_db(tmp_path / "mail.db")
-    yield tmp_path, acc, db, lambda a, p: Mailbox(a, p, FakeIMAP)
+    yield tmp_path, acc, db, lambda a, p, write=False: Mailbox(a, p, FakeIMAP, write)
     db.close()
 
 
@@ -147,8 +172,62 @@ def test_a_pass_reports_and_doesnt_repeat_itself(setup):
     r = service.sort_account(acc, folder, db, llm, CFG, box, lambda: False)
     assert (r["junk"], r["inbox"]) == (2, 1)
     text = service.report(db)
-    assert "[AI] Junk (2)" in text and "Statement" in text and "nothing was moved" in text and "Buy now" not in text
+    assert "Would go to [AI] Junk - NOT moved (2)" in text and "Statement" in text and FakeIMAP.log == [] and "Buy now" not in text
     assert service.sort_account(acc, folder, db, llm, CFG, box, lambda: False)["junk"] == 0 and len(llm.asked) == 2
+
+
+MOVE = {**CFG, "move": True}
+
+
+def where(name):
+    return sorted(FakeIMAP.folders.get(name, {}))
+
+
+def test_junk_is_filed_once_and_undone(setup):
+    folder, acc, db, box = setup
+    run = lambda cfg=MOVE, llm=None: service.sort_account(acc, folder, db, llm or LLM(), cfg, box, lambda: False)
+    assert run(CFG)["junk"] == 2 and where("INBOX") == [1, 2, 3]                  # first a report ...
+    FakeIMAP.seen.add(3)                                                        # ... then 3 is read: it is left alone
+    assert run()["moved"] == 1 and where("[AI] Junk") == [1] and where("INBOX") == [2, 3]
+    assert "Moved to [AI] Junk (1)" in service.report(db)
+    FakeIMAP.folders["INBOX"][1] = FakeIMAP.folders["[AI] Junk"].pop(1)          # the person puts it back: it stays
+    assert run()["moved"] == 0 and where("INBOX") == [1, 2, 3]
+    FakeIMAP.seen.clear()
+    assert run()["moved"] == 1 and where("[AI] Junk") == [3]
+    assert service.undo([acc], db, 1, box) == 1 and where("INBOX") == [1, 2, 3]
+    assert run()["moved"] == 0 and "put back (--undo)" in service.report(db)
+    assert set(FakeIMAP.log) <= {"INBOX", "[AI] Junk"}
+
+
+def test_potential_junk_has_its_own_folder_and_a_late_whitelist_entry_saves_mail(setup):
+    folder, acc, db, box = setup
+    service.sort_account(acc, folder, db, LLM("newsletter"), CFG, box, lambda: False)
+    (folder / "w.csv").write_text("bank.com\nshop.com\n")                        # whitelisted before it was moved
+    FakeIMAP.folders["INBOX"] = {1: raw(auth="mx.google.com; dkim=pass header.i=@shop.com"), 4: raw("News <n@x.org>")}
+    r = service.sort_account(acc, folder, db, LLM("newsletter"), MOVE, box, lambda: False)
+    assert r["moved"] == 1 and where("INBOX") == [1] and where("[AI] Potential Junk") == [4]
+
+
+def test_the_mailbox_moves_nowhere_else(setup):
+    _, acc, _, box = setup
+    with box(acc["address"], "x", write=True) as b:
+        with pytest.raises(PermissionError):
+            b._move([1], "[Gmail]/Trash")
+        with pytest.raises(KeyError):
+            b.file(["1000"], "trash")
+    with box(acc["address"], "x") as b, pytest.raises((PermissionError, AssertionError)):
+        b._move([1], "[AI] Junk")
+
+
+def test_a_database_from_the_report_only_version_is_upgraded(tmp_path):
+    import sqlite3
+    con = sqlite3.connect(tmp_path / "m.db")
+    con.execute("CREATE TABLE decisions (account TEXT, gmail_id TEXT, decided_at TEXT, sender TEXT, subject TEXT,"
+                " folder TEXT, kind TEXT, reason TEXT, PRIMARY KEY (account, gmail_id))")
+    con.close()
+    db = service.open_db(tmp_path / "m.db")
+    assert db.execute("SELECT moved_at, undone_at FROM decisions").fetchall() == []
+    db.close()
 
 
 def test_failures_leave_mail_for_the_next_pass(setup):

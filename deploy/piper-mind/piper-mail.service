@@ -1,4 +1,4 @@
-# One pass of Piper's mail sorter (report only); piper-mail.timer starts it. Setup: README.md section 5.5c
+# One pass of Piper's mail sorter; piper-mail.timer starts it. Setup: README.md section 5.5c
 [Unit]
 Description=Piper mail sorter (one pass)
 Wants=network-online.target
