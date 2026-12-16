@@ -13,8 +13,12 @@ skill asks Quantum tools (piper_brain/quantum_client.py) and Piper tells the per
     skill = BackupSkill(ctx, QuantumClient.from_config())
     skill.handle(text, user) -> the line she said, or None (not about backups: carry on as usual)
 
-Version 1.0.0 - created 2026-12-16
+Version 1.2.0 - created 2026-12-16, last modified 2026-12-16
 History:
+    1.2.0  2026-12-16  Shorter, speakable answers: folder names ("your Projects and Dropbox folders"), not
+                       E:\\Projects paths; when, how it went and what changed - not every number.
+    1.1.0  2026-12-16  Whisper's "pack up" for "backup" ("Piper, when was the last pack up?" went to the model):
+                       read as backup when the sentence is otherwise a backup question or command.
     1.0.0  2026-12-16  First version (Piper's GitHub skill, phase 1).
 """
 from __future__ import annotations
@@ -37,9 +41,17 @@ ASKS_ABOUT = re.compile(r"\b(?:when|last|did|was|were|has|have|status|how long|a
                         r"ok|okay|succeed|fail|happen|done|finish)\b")
 
 
+# Whisper sometimes hears "backup" as "pack up". Only read it that way in a backup-shaped sentence, so
+# "help me pack up for the trip" still goes to the model.
+PACK_UP = re.compile(r"\bpack(ed)?[\s-]?(ups?)\b")
+PACK_UP_AS_BACKUP = re.compile(r"\b(?:last|latest|recent|when|did|status|was|ran|run|start|now)\b")
+
+
 def is_backup_request(text: str) -> str | None:
     """"run", "status" or None (not about backups)."""
     t = " ".join((text or "").lower().replace("’", "'").split())
+    if PACK_UP.search(t) and PACK_UP_AS_BACKUP.search(t):
+        t = PACK_UP.sub(lambda m: "back" + (m.group(1) or "") + " " + m.group(2), t)
     if not MENTION.search(t):
         return None
     if RUN.search(t) and not ASKS_ABOUT.search(t):
@@ -73,6 +85,27 @@ def describe_when(when: datetime, now: datetime) -> str:
     return f"on {when.strftime('%b')} {when.day} at {clock}"
 
 
+def friendly_sources(sources: str | None) -> str:
+    """"E:\\Projects, E:\\Dropbox" -> "your Projects and Dropbox folders" (paths don't speak well)."""
+    names = [re.split(r"[\\/]", p.strip().rstrip("\\/"))[-1] for p in (sources or "").split(",") if p.strip()]
+    names = [n for n in names if n and not n.endswith(":")]
+    if not names:
+        return "your files"
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"your {joined} folder" + ("s" if len(names) > 1 else "")
+
+
+def amount(mb) -> str:
+    """42.5 -> "42 MB", 0.1 -> "hardly anything", 2300 -> "2.2 GB"."""
+    try:
+        mb = float(mb)
+    except (TypeError, ValueError):
+        return "an unknown amount"
+    if mb < 1:
+        return "hardly anything"
+    return f"{mb / 1024:.1f} GB" if mb >= 1024 else f"{mb:.0f} MB"
+
+
 def status_facts(status: dict, now: datetime) -> tuple[str, bool]:
     """The facts for her answer, and whether something is wrong (failed, or too old)."""
     facts, wrong = [], False
@@ -85,11 +118,11 @@ def status_facts(status: dict, now: datetime) -> tuple[str, bool]:
 
     finished = parse_time(last.get("finished"))
     when = describe_when(finished, now) if finished else "at an unknown time"
-    sources = last.get("sources") or "the projects"
+    sources = friendly_sources(last.get("sources"))
     if last.get("ok"):
-        facts.append(f"The last backup finished {when} and went fine: {sources}, "
-                     f"{last.get('total_files', '?')} files, {last.get('total_gb', '?')} GB in all, "
-                     f"{last.get('data_added_mb', '?')} MB of it new since the one before.")
+        facts.append(f"The last backup of {sources} finished {when} and went fine; "
+                     f"{amount(last.get('data_added_mb'))} had changed since the one before "
+                     f"({last.get('total_gb', '?')} GB backed up in all).")
         if last.get("warnings"):
             facts.append(f"It noted: {last['warnings']}.")
         if finished and now - finished.astimezone(now.tzinfo) > timedelta(hours=STALE_H):
@@ -136,9 +169,10 @@ class BackupSkill:
                              "I couldn't reach Quantum to check on the backups. It might be asleep.", user)
         facts, wrong = status_facts(status, self.clock())
         self.ctx.log("BACKUP", "Status", facts)
-        return self._say(f"{who} asked about the backups of Quantum. The facts: {facts} Tell them in a sentence or "
-                         "two, using only these facts" + (" - and make clear something needs attention." if wrong
-                                                         else "."),
+        return self._say(f"{who} asked about the backups of Quantum. The facts: {facts} Tell them in one short "
+                         "sentence, using only these facts: when, and whether it went fine - add the amounts only "
+                         "if they asked for detail" + (" - and make clear something needs attention." if wrong
+                                                       else "."),
                          facts, user, "uncertain" if wrong else "neutral")
 
     def _run(self, who: str, user) -> str:

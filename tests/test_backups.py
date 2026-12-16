@@ -13,7 +13,8 @@ import pytest
 
 from piper_brain.quantum_client import QuantumClient
 from piper_skills import Context
-from piper_skills.backups import BackupSkill, describe_when, is_backup_request, parse_time, status_facts
+from piper_skills.backups import (BackupSkill, amount, describe_when, friendly_sources, is_backup_request,
+                                  parse_time, status_facts)
 
 EST = timezone(timedelta(hours=-5))
 NOW = datetime(2026, 12, 16, 16, 50, tzinfo=EST)
@@ -37,8 +38,15 @@ def test_status_questions(text):
     assert is_backup_request(text) == "status"
 
 
+@pytest.mark.parametrize("text, kind", [("Piper, when was the last pack up?", "status"),   # heard 2026-12-16
+                                        ("Did the pack up run?", "status"), ("Pack up now", "run")])
+def test_whisper_hears_pack_up(text, kind):
+    assert is_backup_request(text) == kind
+
+
 @pytest.mark.parametrize("text", ["What's the weather?", "Tell me about black holes", "Back to the robot question",
-                                  "Can you back me up on this argument"])
+                                  "Can you back me up on this argument", "Help me pack up for the trip",
+                                  "I need to pack up the garage"])
 def test_not_about_backups(text):
     assert is_backup_request(text) is None
 
@@ -62,7 +70,23 @@ def test_describe_when(when, said):
 
 def test_facts_good_backup():
     facts, wrong = status_facts({"running": False, "last": OK_LAST}, NOW)
-    assert "today at 4:01 AM" in facts and "11.93 GB" in facts and "42.5 MB" in facts and not wrong
+    assert "today at 4:01 AM" in facts and "11.93 GB" in facts and "42 MB" in facts and not wrong
+    assert "your Projects and Dropbox folders" in facts and "E:" not in facts     # paths don't speak well
+
+
+@pytest.mark.parametrize("sources, said", [
+    ("E:\\Projects, E:\\Dropbox", "your Projects and Dropbox folders"),
+    ("E:\\Projects", "your Projects folder"),
+    ("E:\\Projects, E:\\Dropbox, D:\\Photos\\", "your Projects, Dropbox and Photos folders"),
+    ("", "your files"), (None, "your files"),
+])
+def test_friendly_sources(sources, said):
+    assert friendly_sources(sources) == said
+
+
+@pytest.mark.parametrize("mb, said", [(0.1, "hardly anything"), (42.5, "42 MB"), (2300, "2.2 GB"), (None, "an unknown amount")])
+def test_amount(mb, said):
+    assert amount(mb) == said
 
 
 def test_facts_failed_backup():
