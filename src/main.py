@@ -10,8 +10,10 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.8.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.9.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.9.0  2026-12-16  More tool skills: "anything new in my repos?" (piper_skills/repos.py, through Quantum tools) and
+                       "what did the research scan find?" (piper_skills/research_finds.py, the vault dashboard).
     1.8.0  2026-12-16  Backups by voice (piper_skills/backups.py, through Quantum tools): "when was the last backup?",
                        "back up now". Off until QUANTUM_TOOLS_TOKEN is in .env.
     1.7.0  2026-12-15  Visit summaries: when a visit ends it goes to piper-mind with a short summary
@@ -78,7 +80,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 
 from piper_audio.listener import PiperListener
 from piper_brain import deep_think
-from piper_brain.config import CONFIG
+from piper_brain.config import CONFIG, ROOT_DIR
 from piper_brain.quick_responder import QuickResponder
 from piper_brain.research_hold import ResearchHold, just_attention
 from piper_brain.supervisor import PiperSupervisor, PiperBrainState
@@ -87,6 +89,7 @@ from piper_brain.journal import ActivityJournal
 from piper_brain.conversation_log import ConversationLog
 from piper_brain.people_client import PeopleClient
 from piper_brain.quantum_client import QuantumClient
+from piper_brain.vault_client import VaultClient
 from piper_brain.modes import is_go_quiet, is_return
 from piper_brain.self_model import SelfModel
 from piper_brain.visit_summarizer import finish_visit
@@ -94,7 +97,9 @@ from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
 from piper_skills import Context
-from piper_skills.backups import BackupSkill, is_backup_request
+from piper_skills.backups import BackupSkill
+from piper_skills.repos import RepoSkill
+from piper_skills.research_finds import FindsSkill
 from piper_skills.face_test import FaceTest
 from piper_skills.get_to_know import GetToKnow
 from piper_skills.meet_person import MeetPerson, is_forget_request
@@ -277,8 +282,14 @@ def main():
 
     face_test = FaceTest(expression, say)       # "Piper, smile", "show me your faces", ...
     quantum = QuantumClient.from_config()       # Quantum tools: None until QUANTUM_TOOLS_TOKEN is in .env
-    backups = BackupSkill(skill_ctx, quantum)   # "when was the last backup?", "back up now"
     print("[Quantum] tools " + (f"at {quantum.url}" if quantum else "not set up (QUANTUM_TOOLS_TOKEN)"))
+    # tool skills, tried in this order: each says whether a sentence is for it, and answers it if so
+    tool_skills = [
+        BackupSkill(skill_ctx, quantum),        # "when was the last backup?", "back up now"
+        RepoSkill(skill_ctx, quantum, CONFIG["quantum_tools"].get("repos_ignore", [])),          # "anything new in my repos?", "did I forget to push anything?"
+        FindsSkill(skill_ctx, VaultClient.from_config(),   # "what did the research scan find?", "what else?"
+                   ROOT_DIR / CONFIG["research_vault"]["seen_file"]),
+    ]
 
     # Calendar: reminders for its owner when Piper can see them, and the agenda for the model
     cal_cfg = CONFIG["calendar"]
@@ -510,11 +521,12 @@ def main():
 
             append_and_truncate_message(state, HumanMessage(content=user_text))
 
-            # 2d. Backups, through Quantum tools ("when was the last backup?", "back up now")
-            if is_backup_request(user_text):
+            # 2d. Tool skills: backups, repos, research finds (through Quantum tools and the vault dashboard)
+            tool = next((t for t in tool_skills if t.wants(user_text)), None)
+            if tool is not None:
                 set_status(state, "PROCESSING")
-                backup_reply = backups.handle(user_text, active_user)
-                append_and_truncate_message(state, AIMessage(content=backup_reply or ""))
+                tool_reply = tool.handle(user_text, active_user)
+                append_and_truncate_message(state, AIMessage(content=tool_reply or ""))
                 set_status(state, "ENGAGED")
                 state["last_interaction_time"] = time.time()
                 continue

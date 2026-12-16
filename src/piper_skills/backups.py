@@ -136,6 +136,10 @@ def status_facts(status: dict, now: datetime) -> tuple[str, bool]:
 
 
 class BackupSkill:
+    @staticmethod
+    def wants(text: str) -> bool:
+        return is_backup_request(text) is not None
+
     def __init__(self, ctx: Context, client, clock=None):
         self.ctx = ctx
         self.client = client

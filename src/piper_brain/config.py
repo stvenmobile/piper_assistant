@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.16.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.17.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.17.0 2026-12-16  quantum_tools.repos_timeout_s; research_vault section (the review dashboard's finds).
     1.16.0 2026-12-16  quantum_tools section: Piper's tool service on Quantum (backups by voice).
     1.15.1 2026-12-16  vision.follow.gain 0.6 -> 0.35: with camera lag the head overshot and swung.
     1.15.0 2026-12-16  mail.move, PIPER_MAIL_MOVE: the mail sorter files junk instead of only reporting it.
@@ -299,6 +300,14 @@ DEFAULTS: dict = {
         "enabled": True,                  #   it to do (phase 1: backups). Also needs QUANTUM_TOOLS_TOKEN in .env -
         "url": "http://192.168.1.150:8790",   #   without it the backup skill says it isn't set up
         "timeout_s": 4,
+        "repos_timeout_s": 45,            # "anything new in my repos?": it fetches from GitHub first
+        "repos_ignore": ["esptool"],      # clones of other people's projects: left out of her answers
+    },
+    "research_vault": {                   # the ResearchVault review dashboard on piper-mind (its /api/pending)
+        "enabled": True,
+        "url": "http://192.168.1.102:8090",
+        "timeout_s": 20,                  # it syncs with GitHub before answering
+        "seen_file": "data/research_vault_seen.json",   # the finds she has told about (data/ is git-ignored)
     },
     "mail": {                             # piper_mail, on piper-mind (README 5.5c)
         "move": True,                     # file junk under the [AI] labels; False: only report (PIPER_MAIL_MOVE)

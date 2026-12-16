@@ -245,7 +245,7 @@ def test_server_back_up_now_once(server_mod):
 
 def test_server_needs_the_token(server_mod, monkeypatch):
     monkeypatch.setitem(server_mod.ROUTES, ("GET", "/backup/status"),
-                        lambda: {"running": False, "task_state": "Ready", "last": OK_LAST})
+                        lambda q: {"running": False, "task_state": "Ready", "last": OK_LAST})
     httpd = server_mod.ThreadingHTTPServer(("127.0.0.1", 0), server_mod.make_handler("s" * 40))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}"
