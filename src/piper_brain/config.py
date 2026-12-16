@@ -4,9 +4,10 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.13.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.14.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
-    1.13.0 2026-12-15  llm.num_ctx (8192): the chat prompt was left to Ollama's 4k default. people.summaries,
+    1.14.0 2026-12-16  mail section (piper_mail).
+    1.13.0 2026-12-15  llm.num_ctx (8192): set here, so it no longer depends on QUANTUM's OLLAMA_CONTEXT_LENGTH. people.summaries,
                        people.summary_days; assistant.keep_talk_minutes.
     1.12.0 2026-12-12  people.followups_min / followups_max: follow-up questions after her one question.
     1.11.0 2026-12-12  audio.adaptive_threshold, audio.threshold_max_factor: the noise floor follows the background.
@@ -57,7 +58,7 @@ DEFAULTS: dict = {
         "model": "qwen3:14b",             # all on QUANTUM's 12 GB GPU: ~0.7 s a reply (tools/ollama_bench.py,
                                           #   2026-11-24; llama3.2 3B was as fast but a weaker talker)
         "think": False,                   # qwen3's thinking mode stays off for conversation (speed)
-        "num_ctx": 8192,                  # context window (tokens). Not set, Ollama uses 4k on this GPU and silently cuts
+        "num_ctx": 8192,                  # context window (tokens). Set nowhere, Ollama uses 4k on this GPU and cuts
                                           #   a longer prompt; 8192 still fits qwen3:14b on the 12 GB
         "temperature": 0.4,
         "keep_alive": "2h",               # how long Ollama keeps the model loaded between requests
@@ -290,6 +291,13 @@ DEFAULTS: dict = {
         "all_day_hour": 7,                # all-day events: said once, from 7 AM
         "quiet_hours": "22:00-07:00",     # no reminders in this window ("" = none)
         "need_presence": True,            # with vision: only when the owner is in view
+    },
+    "mail": {                             # piper_mail, on piper-mind: report only for now (README 5.5c)
+        "folder": "data/mail",            # accounts.yaml (passwords!), the whitelists, mail.db - all git-ignored
+        "lookback_days": 3,               # unread inbox mail this recent is judged
+        "max_per_run": 50,                # messages per account and pass
+        "mixed_senders": ["amazon.com"],  # send both ads and things that matter: never [AI] Junk, at most Potential
+        "keep_days": 30,                  # the decisions (sender, subject, reason) are kept this long
     },
 }
 

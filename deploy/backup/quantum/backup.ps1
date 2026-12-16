@@ -1,5 +1,5 @@
 <#
-Piper Backup: one restic snapshot of E:\Projects to the append-only repository on piper-mind.
+Piper Backup: one restic snapshot of E:\Projects and E:\Dropbox to the append-only repository on piper-mind.
 
     backup.ps1                 scheduled run (Task Scheduler, daily 4 AM, as SYSTEM)
     backup.ps1 -Tag on-demand  "back up now" (later: Piper's tool service)
@@ -18,13 +18,18 @@ Writes:
 piper-mind's server is append-only: this machine can add snapshots but can never delete or change
 old ones, so nothing that runs here - mistakes or malware - can wipe the backups.
 
-Version 1.0.0 - created 2026-12-12
+To back up more folders, add them to $Sources and re-run install-task.ps1. A folder that doesn't
+exist (yet) is skipped, not an error.
+
+Version 1.1.0 - created 2026-12-12
+History:
+    1.1.0  2026-12-12  Several folders ($Sources): E:\Projects and E:\Dropbox.
 #>
 param([string]$Tag = "scheduled")
 
 $ErrorActionPreference = "Stop"
 $Base      = "C:\ProgramData\PiperBackup"
-$Source    = "E:\Projects"
+$Sources   = @("E:\Projects", "E:\Dropbox")
 $StatusDir = Join-Path $Base "status"
 $LogDir    = Join-Path $Base "logs"
 New-Item -ItemType Directory -Force -Path $StatusDir, $LogDir, (Join-Path $Base "cache") | Out-Null
@@ -41,7 +46,7 @@ function Write-Status($ok, $fields) {
         tag        = $Tag
         started    = $Started.ToString("o")
         finished   = (Get-Date).ToString("o")
-        source     = $Source
+        sources    = ($Sources -join ", ")
         log        = $Log
     }
     foreach ($k in $fields.Keys) { $status[$k] = $fields[$k] }
@@ -56,8 +61,11 @@ try {
     $env:RESTIC_PASSWORD_FILE   = Join-Path $Base "password.txt"
     $env:RESTIC_CACHE_DIR       = Join-Path $Base "cache"
 
+    $present = @($Sources | Where-Object { Test-Path $_ })
+    if ($present.Count -eq 0) { throw "None of the folders to back up exist: $($Sources -join ', ')" }
+
     # --use-fs-snapshot: a Volume Shadow Copy, so files open at 4 AM (databases, logs) are copied consistently
-    $argList = @("backup", $Source, "--iexclude-file", (Join-Path $Base "excludes.txt"),
+    $argList = @("backup") + $present + @("--iexclude-file", (Join-Path $Base "excludes.txt"),
                  "--tag", $Tag, "--host", "quantum", "--use-fs-snapshot", "--json")
     $p = Start-Process -FilePath $Restic -ArgumentList $argList -NoNewWindow -Wait -PassThru `
                        -RedirectStandardOutput $OutFile -RedirectStandardError $Log

@@ -1,0 +1,10 @@
+# Every 15 minutes; a pass during research hours (02:00-08:00) sees that and does nothing.
+[Unit]
+Description=Piper mail sorter, every 15 minutes
+
+[Timer]
+OnCalendar=*:05/15
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

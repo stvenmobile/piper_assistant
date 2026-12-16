@@ -4,7 +4,7 @@ Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and
 Version 1.7.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
 History:
     1.7.0  2026-12-15  Visit summaries in WHAT YOU KNOW ABOUT: earlier today, the last visits, what she said herself and
-                       what was left open (known_person_text). llm.num_ctx is set (the prompt could be cut off).
+                       what was left open (known_person_text). llm.num_ctx is set here, not left to the Ollama server.
                        context_prompt(user): the same context for "think carefully" (deep_think).
     1.6.1  2026-12-12  compose(): the situation is the last message she reads (it sat at the end of the system
                        prompt, and "q" got "I'm just powering up - how can I assist you?"); no_question=True

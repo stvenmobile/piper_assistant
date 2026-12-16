@@ -1,6 +1,6 @@
 # Off-Quantum backups (restic)
 
-Daily snapshots of **E:\Projects** on Quantum, stored on **piper-mind** (192.168.1.102, a VM on the
+Daily snapshots of **E:\Projects** and **E:\Dropbox** on Quantum, stored on **piper-mind** (192.168.1.102, a VM on the
 Proxmox server - a different machine).
 
 ```
@@ -128,5 +128,5 @@ From Quantum, in an elevated PowerShell with the two `RESTIC_*_FILE` variables s
 - Backups run at 4 AM local time; if Quantum was off, at the next start. Logs: `C:\ProgramData\PiperBackup\logs`.
 - Traffic is plain HTTP on the LAN. The backup data is encrypted by restic regardless; only the server
   login travels in the clear. TLS can be added to rest-server later (`--tls`).
-- To back up more folders later, add them to `$Source` in `backup.ps1` and re-run `install-task.ps1`.
+- To back up more folders later, add them to `$Sources` in `backup.ps1` and re-run `install-task.ps1`.
 - To change what's skipped, edit `quantum/excludes.txt` and re-run `install-task.ps1`.

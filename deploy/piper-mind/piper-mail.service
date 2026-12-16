@@ -1,0 +1,13 @@
+# One pass of Piper's mail sorter (report only); piper-mail.timer starts it. Setup: README.md section 5.5c
+[Unit]
+Description=Piper mail sorter (one pass)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=steve
+WorkingDirectory=/home/steve/piper_assistant
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/steve/piper_assistant/.venv/bin/python src/piper_mail/service.py
+TimeoutStartSec=900
