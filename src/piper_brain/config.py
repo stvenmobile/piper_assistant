@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.15.1 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.16.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.16.0 2026-12-16  quantum_tools section: Piper's tool service on Quantum (backups by voice).
     1.15.1 2026-12-16  vision.follow.gain 0.6 -> 0.35: with camera lag the head overshot and swung.
     1.15.0 2026-12-16  mail.move, PIPER_MAIL_MOVE: the mail sorter files junk instead of only reporting it.
     1.14.0 2026-12-16  mail section (piper_mail).
@@ -294,6 +295,11 @@ DEFAULTS: dict = {
         "quiet_hours": "22:00-07:00",     # no reminders in this window ("" = none)
         "need_presence": True,            # with vision: only when the owner is in view
     },
+    "quantum_tools": {                    # deploy/quantum-tools on Quantum: the fixed menu of things Piper may ask
+        "enabled": True,                  #   it to do (phase 1: backups). Also needs QUANTUM_TOOLS_TOKEN in .env -
+        "url": "http://192.168.1.150:8790",   #   without it the backup skill says it isn't set up
+        "timeout_s": 4,
+    },
     "mail": {                             # piper_mail, on piper-mind (README 5.5c)
         "move": True,                     # file junk under the [AI] labels; False: only report (PIPER_MAIL_MOVE)
         "folder": "data/mail",            # accounts.yaml (passwords!), the whitelists, mail.db - all git-ignored
@@ -315,6 +321,7 @@ ENV_OVERRIDES = {
     "PIPER_RESEARCH_ENABLED": ("research", "enabled"),     # per machine: false on the Orin once piper-mind
     "PIPER_DASHBOARD_ENABLED": ("dashboard", "enabled"),   #   runs research and the dashboard
     "PIPER_MAIL_MOVE": ("mail", "move"),
+    "PIPER_QUANTUM_TOOLS_URL": ("quantum_tools", "url"),
     "PIPER_CALENDAR_URLS": ("calendar", "urls"),           # secret iCal addresses: .env only
 }
 

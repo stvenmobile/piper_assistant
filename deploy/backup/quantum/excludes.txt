@@ -22,3 +22,7 @@ node_modules
 # Windows clutter
 Thumbs.db
 desktop.ini
+
+# Downloaded OS images - the AI Fusion Lab kit image (16 GB) and its zip (6 GB); re-download from the vendor.
+# Matches both the .zip and the unpacked folder.
+ai.fusion.lab.kit-*

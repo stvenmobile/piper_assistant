@@ -10,8 +10,10 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.7.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.8.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.8.0  2026-12-16  Backups by voice (piper_skills/backups.py, through Quantum tools): "when was the last backup?",
+                       "back up now". Off until QUANTUM_TOOLS_TOKEN is in .env.
     1.7.0  2026-12-15  Visit summaries: when a visit ends it goes to piper-mind with a short summary
                        (visit_summarizer.py), also when Piper is shut down mid-visit (it was lost). A new visit starts
                        without the last person's messages (state.start_visit). "Think carefully" gets her full
@@ -84,6 +86,7 @@ from piper_brain.state import AgentState, create_initial_state, append_and_trunc
 from piper_brain.journal import ActivityJournal
 from piper_brain.conversation_log import ConversationLog
 from piper_brain.people_client import PeopleClient
+from piper_brain.quantum_client import QuantumClient
 from piper_brain.modes import is_go_quiet, is_return
 from piper_brain.self_model import SelfModel
 from piper_brain.visit_summarizer import finish_visit
@@ -91,6 +94,7 @@ from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
 from piper_skills import Context
+from piper_skills.backups import BackupSkill, is_backup_request
 from piper_skills.face_test import FaceTest
 from piper_skills.get_to_know import GetToKnow
 from piper_skills.meet_person import MeetPerson, is_forget_request
@@ -272,6 +276,9 @@ def main():
     threading.Thread(target=people.flush, daemon=True).start()   # conversations kept while piper-mind was away
 
     face_test = FaceTest(expression, say)       # "Piper, smile", "show me your faces", ...
+    quantum = QuantumClient.from_config()       # Quantum tools: None until QUANTUM_TOOLS_TOKEN is in .env
+    backups = BackupSkill(skill_ctx, quantum)   # "when was the last backup?", "back up now"
+    print("[Quantum] tools " + (f"at {quantum.url}" if quantum else "not set up (QUANTUM_TOOLS_TOKEN)"))
 
     # Calendar: reminders for its owner when Piper can see them, and the agenda for the model
     cal_cfg = CONFIG["calendar"]
@@ -502,6 +509,15 @@ def main():
                 continue
 
             append_and_truncate_message(state, HumanMessage(content=user_text))
+
+            # 2d. Backups, through Quantum tools ("when was the last backup?", "back up now")
+            if is_backup_request(user_text):
+                set_status(state, "PROCESSING")
+                backup_reply = backups.handle(user_text, active_user)
+                append_and_truncate_message(state, AIMessage(content=backup_reply or ""))
+                set_status(state, "ENGAGED")
+                state["last_interaction_time"] = time.time()
+                continue
 
             # 3. Intents that change what happens next (goodbye, nothing, shut down, status): the router
             #    spots them, she words the reply herself
