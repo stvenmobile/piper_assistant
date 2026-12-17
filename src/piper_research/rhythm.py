@@ -17,8 +17,9 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.3.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.3.1 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.3.1  2026-12-16  A consolidation cut short by a stop isn't logged as done: after a restart it is run again.
     1.3.0  2026-12-15  Resting topics wake again: the week is counted from the decision to rest them (the event log).
                        It was counted from topics.updated_at, which every research cycle resets, so none ever woke.
                        The consolidation log also counts the visit summaries the people digest wrote.
@@ -33,7 +34,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from piper_research import prompts as P
-from piper_research.llm import LLMError
+from piper_research.llm import Interrupted, LLMError
 from piper_research.mastery import Mastery, free_slots
 from piper_research.schedule import DAYS, parse_window
 from piper_research.verify import norm, strip_citations, tidy_remark
@@ -207,6 +208,8 @@ class Curator:
                 out["rejudged"] += r.rejudge(limit=10)["judged"]
             except LLMError:
                 break
+        if should_stop():                                    # cut short: not done for today
+            raise Interrupted()
         mem.log("consolidated", **{k: v for k, v in out.items() if k != "decisions"},
                 decisions=len(out["decisions"]), weekly=weekly)
         return out
@@ -224,6 +227,8 @@ class Curator:
             res = PeopleDigest(People(self.mem.db, self.mem.embedder, self.mem.lock), self.r.llm,
                                owner=str(cfg.get("owner") or ""),
                                summaries=bool(cfg.get("summaries", True))).run(stop_by)
+        except Interrupted:                                  # the service is stopping
+            raise
         except Exception as e:                               # never let it stop the rest of consolidation
             self.mem.log("research_error", error=f"people digest: {type(e).__name__}: {e}"[:200])
             return {"errors": 1}

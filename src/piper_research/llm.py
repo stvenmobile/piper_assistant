@@ -6,7 +6,16 @@ With a `gate` (piper_research.hold.HoldGate - the research service sets one), ev
 waits while research is held for a conversation, and a call already running is dropped the moment
 a hold arrives (closing the connection stops Ollama generating) and asked again afterwards - so
 Piper gets the GPU within a second or two, not after a minutes-long research reply.
+
+The same goes for stopping the service: once the gate's should_stop() is true, the running call is
+dropped and Interrupted raised, so a restart takes a second or two. Work that can't simply be done
+again later (a report, a request from the dashboard) runs inside `with llm.uninterrupted():`.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+History:
+    1.1.0  2026-12-16  A stop drops the running model call (Interrupted, moved here from loop.py); uninterrupted().
 """
+import contextlib
 import http.client
 import json
 import socket
@@ -19,6 +28,10 @@ import urllib.request
 
 class LLMError(RuntimeError):
     pass
+
+
+class Interrupted(Exception):
+    """The research service was asked to stop."""
 
 
 class _Held(Exception):
@@ -42,6 +55,19 @@ class OllamaChat:
         self.seconds = 0.0
         self.last_thinking = ""               # the model's raw thinking on the last call (thinking mode)
         self.gate = None                      # a HoldGate: wait while research is held (service.py sets it)
+        self._finish = 0                      # > 0 inside uninterrupted()
+
+    @contextlib.contextmanager
+    def uninterrupted(self):
+        """Model calls in here are finished even when the service is asked to stop."""
+        self._finish += 1
+        try:
+            yield
+        finally:
+            self._finish -= 1
+
+    def _stopping(self) -> bool:
+        return self.gate is not None and not self._finish and self.gate.should_stop()
 
     def _post(self, body: dict, timeout: float) -> dict:
         payload = json.dumps(body).encode()
@@ -49,7 +75,7 @@ class OllamaChat:
             req = urllib.request.Request(self.url, payload, {"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
-        # abortable: the request runs in a thread; a hold closes its connection
+        # abortable: the request runs in a thread; a hold (or a stop) closes its connection
         u = urllib.parse.urlparse(self.url)
         conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
         out = {}
@@ -69,7 +95,8 @@ class OllamaChat:
         t.start()
         while t.is_alive():
             t.join(0.5)
-            if t.is_alive() and self.gate.held():
+            stopping = self._stopping()
+            if t.is_alive() and (stopping or self.gate.held()):
                 try:
                     if conn.sock is not None:
                         conn.sock.shutdown(socket.SHUT_RDWR)
@@ -77,6 +104,8 @@ class OllamaChat:
                     pass
                 conn.close()
                 t.join(2.0)
+                if stopping:
+                    raise Interrupted()
                 raise _Held()
         conn.close()
         if "error" in out:
@@ -101,6 +130,8 @@ class OllamaChat:
         while attempts <= retries:
             if self.gate is not None:
                 self.gate.wait()                    # held for a conversation: wait it out first
+                if self._stopping():
+                    raise Interrupted()
             t = time.monotonic()
             try:
                 data = self._post(body, timeout or self.timeout)

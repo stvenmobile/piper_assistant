@@ -12,7 +12,7 @@ import pytest
 from piper_brain import deep_think
 from piper_brain.research_hold import ResearchHold, just_attention
 from piper_research import hold
-from piper_research.llm import OllamaChat
+from piper_research.llm import Interrupted, OllamaChat
 
 
 @pytest.fixture
@@ -102,6 +102,40 @@ def test_a_running_call_is_dropped_for_a_hold_and_retried(con):
     assert len(SlowOllama.calls) == 2                                # asked again after the hold
     assert time.monotonic() - t < 2.9                                # didn't sit out the 3 s reply
     srv.shutdown()
+
+
+@pytest.fixture
+def slow_llm(con):
+    """A model whose first call takes 3 s, and a switch that asks the service to stop."""
+    SlowOllama.calls = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), SlowOllama)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    llm = OllamaChat(f"http://127.0.0.1:{srv.server_address[1]}", "m", timeout=10)
+    stop = threading.Event()
+    llm.gate = hold.HoldGate(Mem(con), should_stop=stop.is_set, check_s=0.0)
+    yield llm, stop
+    srv.shutdown()
+
+
+def test_a_stop_drops_the_running_call(slow_llm):
+    llm, stop = slow_llm
+    threading.Timer(0.4, stop.set).start()
+    t = time.monotonic()
+    with pytest.raises(Interrupted):
+        llm.json("sys", "user", {"type": "object"})
+    assert time.monotonic() - t < 2.0
+    with pytest.raises(Interrupted):                                 # and no new one is started
+        llm.json("sys", "user", {"type": "object"})
+    assert len(SlowOllama.calls) == 1
+
+
+def test_a_report_is_finished_before_stopping(slow_llm):
+    llm, stop = slow_llm
+    threading.Timer(0.4, stop.set).start()
+    with llm.uninterrupted():
+        assert llm.json("sys", "user", {"type": "object"}) == {"ok": True}
+    with pytest.raises(Interrupted):
+        llm.json("sys", "user", {"type": "object"})
 
 
 def test_without_a_gate_calls_are_as_before():

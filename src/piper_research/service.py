@@ -24,10 +24,13 @@ The research service. Ways to run:
 Deletion requests from the dashboard are carried out here, between steps: the service holds the
 similarity indexes in RAM, so it is the one that deletes (and rebuilds them).
 
-Ctrl+C (or SIGTERM) stops between steps; an unfinished cycle is recorded as 'interrupted'.
+Ctrl+C (or SIGTERM) stops within a few seconds: the running model call is dropped and the unfinished
+cycle recorded as 'interrupted'. Only a report, a session summary or a request from the dashboard is
+finished first.
 
-Version 1.1.1 - created before 2026-11 (date not recorded), last modified 2026-11-25
+Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
 History:
+  1.2.0  2026-12-16  A stop no longer waits for the running model call (llm.py 1.1.0); it could take minutes.
   1.1.1  2026-11-25  nap(): never sleep a negative time. The deadline could pass between the loop check
                      and time.sleep(), which raised ValueError and killed the service (Orin trial,
                      2026-11-25 10:47, ~15 min in). First version block in this file.
@@ -64,7 +67,7 @@ def _stop(*_):
     if stop:                                         # second Ctrl+C: leave now
         raise SystemExit(1)
     stop = True
-    print("\n[Research] Stopping after the current step (Ctrl+C again to quit now)")
+    print("\n[Research] Stopping (Ctrl+C again to quit now)")
 
 
 def nap(seconds: float):
@@ -161,7 +164,8 @@ def run_rhythm(r, mem, cfg):
 
     while not stop:
         apply_deletions(r, mem)
-        apply_requests(r)
+        with r.llm.uninterrupted():
+            apply_requests(r)
         now = datetime.now()
         today = now.date().isoformat()
         rt = rh.report_time(now)
@@ -174,11 +178,12 @@ def run_rhythm(r, mem, cfg):
             decisions = [{"ts": ts, **json.loads(d)} for ts, d in mem.db.execute(
                 "SELECT ts, data FROM events WHERE kind = 'topic_decision' AND ts >= ? ORDER BY id", (cutoff,))]
             try:
-                rid = cur.daily_report(since, until, decisions)
-                print(f"[Research] Daily report #{rid} written")
-                if rh.is_weekly(now):
-                    week = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
-                    print(f"[Research] Weekly report #{cur.weekly_report(week, until, decisions)} written")
+                with r.llm.uninterrupted():                  # it isn't written again after a restart
+                    rid = cur.daily_report(since, until, decisions)
+                    print(f"[Research] Daily report #{rid} written")
+                    if rh.is_weekly(now):
+                        week = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
+                        print(f"[Research] Weekly report #{cur.weekly_report(week, until, decisions)} written")
             except Exception as e:
                 traceback.print_exc()
                 mem.log("research_error", error=f"report: {type(e).__name__}: {e}"[:200])
@@ -323,7 +328,8 @@ def main():
 
     def finish(why: str):
         try:
-            text = r.overnight(night_start)
+            with r.llm.uninterrupted():
+                text = r.overnight(night_start)
             print(f"[Research] {why} after {cycles} cycles. Summary: {text}")
         except (LLMError, EmbedError) as e:
             print(f"[Research] {why} after {cycles} cycles; summary failed: {e}")
@@ -331,7 +337,8 @@ def main():
 
     while not stop:
         apply_deletions(r, mem)
-        apply_requests(r)
+        with r.llm.uninterrupted():
+            apply_requests(r)
         if session_end is not None and time.monotonic() >= session_end:
             break
         if args.now or schedule.active(datetime.now()):
@@ -397,4 +404,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Interrupted:                              # a one-off command (--overnight, --rejudge) stopped
+        print("[Research] Stopped")

@@ -38,14 +38,10 @@ import numpy as np
 from piper_memory.embed import EmbedError, normalise
 from piper_memory.schema import CERTAINTY
 from piper_research import prompts as P
-from piper_research.llm import LLMError, OllamaChat
+from piper_research.llm import Interrupted, LLMError, OllamaChat
 from piper_research.synthesis import SynthesisMixin
 from piper_research.verify import find_quote, norm, tidy_remark
 from piper_research.wiki import Wikipedia, passages
-
-
-class Interrupted(Exception):
-    pass
 
 
 def _hours_since(iso: str | None, now: datetime) -> float:

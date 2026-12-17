@@ -299,7 +299,7 @@ class SynthesisMixin:
                      f" {stats['derived_questions']} derived question(s)")
             return {"topic": topic["name"], "episode": ep, "outcome": outcome, "kind": "synthesis", **stats}
         except Exception as e:
-            from piper_research.loop import Interrupted
+            from piper_research.llm import Interrupted
             self.mem.end_episode(ep, "interrupted" if isinstance(e, Interrupted) else "error",
                                  "" if isinstance(e, Interrupted) else f"{type(e).__name__}: {e}",
                                  **stats, **self._usage(usage0, t0))
