@@ -8,6 +8,11 @@ writer writes.
 
 Without an embedder (or when the embedder is unreachable) everything still works except the
 similarity features; items are stored unembedded and backfill_embeddings() catches up later.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+History:
+    1.1.0  2026-12-16  The indexes are loaded in one step (VectorIndex.load). Adding the stored vectors one by one
+                       copied the whole matrix each time: ~3.5 minutes at start-up with 25,000 findings.
 """
 import json
 import sqlite3
@@ -59,6 +64,11 @@ class VectorIndex:
     def __init__(self):
         self.ids: list[int] = []
         self.matrix: np.ndarray | None = None
+
+    def load(self, ids: list[int], blobs: list[bytes]):
+        """Replace everything with these stored vectors, in one step."""
+        self.ids = list(ids)
+        self.matrix = normalise(np.frombuffer(b"".join(blobs), dtype=np.float32).reshape(len(blobs), -1)) if blobs else None
 
     def add(self, item_id: int, vector: np.ndarray):
         v = normalise(vector)
@@ -130,19 +140,20 @@ class MemoryStore:
             self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def _load_indexes(self):
-        for row in self.db.execute("SELECT id, embedding FROM findings WHERE embedding IS NOT NULL ORDER BY id"):
-            self.findings_index.add(row["id"], _vec(row["embedding"]))
+        rows = self.db.execute("SELECT id, embedding FROM findings WHERE embedding IS NOT NULL ORDER BY id").fetchall()
+        self.findings_index.load([r["id"] for r in rows], [r["embedding"] for r in rows])
         self._load_concepts()
 
     def _load_concepts(self):
         self.concepts_index = VectorIndex()
         self.aliases = {}
-        for row in self.db.execute("SELECT id, name, aliases, embedding FROM concepts ORDER BY id"):
+        rows = self.db.execute("SELECT id, name, aliases, embedding FROM concepts ORDER BY id").fetchall()
+        for row in rows:
             self.aliases[concept_key(row["name"])] = row["id"]
             for a in json.loads(row["aliases"]):
                 self.aliases[concept_key(a)] = row["id"]
-            if row["embedding"] is not None:
-                self.concepts_index.add(row["id"], _vec(row["embedding"]))
+        rows = [r for r in rows if r["embedding"] is not None]
+        self.concepts_index.load([r["id"] for r in rows], [r["embedding"] for r in rows])
 
     def close(self):
         self.db.close()

@@ -373,3 +373,17 @@ def test_real_ollama_embedder_separates_same_from_related(tmp_path):
     t = mem.topic("Tides")
     f = mem.add_finding("Tides are caused mainly by the Moon's gravitational pull on Earth's oceans.", t)
     assert mem.duplicate_of("Ocean tides result from lunar gravity acting on seawater.")["id"] == f
+
+
+def test_index_loaded_in_one_step_equals_one_built_by_adding():
+    from piper_memory.store import VectorIndex
+    vectors = np.random.default_rng(1).normal(size=(50, 8)).astype(np.float32)
+    one, many = VectorIndex(), VectorIndex()
+    for i, v in enumerate(vectors):
+        one.add(i + 10, v)
+    many.load(list(range(10, 60)), [v.tobytes() for v in vectors])
+    assert many.ids == one.ids and np.allclose(many.matrix, one.matrix)
+    many.add(99, vectors[0])                                 # and it can still grow
+    assert len(many) == 51 and {i for i, _ in many.search(vectors[0], k=2)} == {10, 99}
+    many.load([], [])
+    assert many.matrix is None and many.search(vectors[0]) == []
