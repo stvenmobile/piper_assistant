@@ -5,6 +5,7 @@ so it can be unit-tested with a scripted fake conversation.
 
     meet_person   who are you? - the name gate, meeting new people, welcoming people back
     get_to_know   one question per visit
+    remember      "remember ...", "forget that", "that's wrong, it's ..."
     backups       "when was the last backup?", "back up now" (through Quantum tools)
 
 ctx.compose(situation, fallback, user=None, must_include=None, no_question=False) -> the line Piper says, in her own

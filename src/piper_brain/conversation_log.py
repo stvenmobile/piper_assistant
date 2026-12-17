@@ -10,8 +10,10 @@ One visit's conversation, collected as it happens, sent to piper-mind when it en
 
 A visit starts with its first line and ends when Piper goes IDLE (main.py calls finish()).
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-15
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-16
 History:
+    1.2.0  2026-12-16  last_request(), cut(): "remember / forget ..." stays out of the visit that is sent - a note is kept
+                       once, as a note, and what she is told to forget isn't in the conversation.
     1.1.0  2026-12-15  drop(name): after "forget me" the visit's own lines go too (it was sent to piper-mind
                        afterwards, and the person was learned all over again).
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
@@ -53,6 +55,16 @@ class ConversationLog:
     def people(self) -> list[str]:
         with self.lock:
             return sorted({t["who"] for t in self.turns if t["role"] == "person" and t["who"] != "Someone"})
+
+    def last_request(self) -> int:
+        """Where the last thing a person said is in this visit."""
+        with self.lock:
+            return next((i for i in range(len(self.turns) - 1, -1, -1) if self.turns[i]["role"] == "person"), len(self.turns))
+
+    def cut(self, start: int):
+        """Leave out everything from `start` on."""
+        with self.lock:
+            del self.turns[start:]
 
     def drop(self, name: str):
         """Forget `name`'s part of this visit: their lines, Piper's lines that name them, their question."""

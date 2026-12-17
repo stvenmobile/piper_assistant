@@ -21,8 +21,9 @@ short-lived connections of their own.
 Piper herself: GET /api/self (dashboard), /api/self/context (the Orin); POST /api/self/facts/<id>/delete,
 /api/self/questions/<id>/retire.
 
-Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
+Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
 History:
+    1.5.0  2026-12-16  /api/people/<name>/notes, /memories, /memory; the People tab lists the notes.
     1.4.0  2026-12-15  POST /api/conversations/<id>/summary; the People tab shows each visit's summary.
     1.3.0  2026-12-01  Self endpoints (piper_memory/self_store.py).
     1.2.0  2026-12-01  People endpoints (piper_memory/people.py).
@@ -75,13 +76,17 @@ class Dashboard:
             return api.self_detail(self.path)
         if route == "/api/self/context":
             return api.self_context(self.path)
-        m = re.fullmatch(r"/api/people/([^/]+)(/context|/next_question)?", route)
+        m = re.fullmatch(r"/api/people/([^/]+)(/context|/next_question|/notes|/memories)?", route)
         if m:
             name = unquote(m.group(1))
             if m.group(2) == "/context":
                 return api.person_context(self.path, name, int(CONFIG["people"]["context_facts"]))
             if m.group(2) == "/next_question":
                 return api.next_question(self.path, name)
+            if m.group(2) == "/notes":
+                return api.person_notes(self.path, name, one("q"), one("all") == "1")
+            if m.group(2) == "/memories":
+                return api.memories(self.path, name, one("q"))
             return api.person_detail(self.path, name) or {"error": "unknown person"}
         with self.lock:
             mem = self.store()
@@ -150,11 +155,15 @@ class Dashboard:
         m = re.fullmatch(r"/api/people/questions/(\d+)/retire", route)
         if m:
             return {"ok": api.retire_person_question(self.path, int(m.group(1)))}
-        m = re.fullmatch(r"/api/people/([^/]+)/(question|forget)", route)
+        m = re.fullmatch(r"/api/people/([^/]+)/(question|forget|notes|memory)", route)
         if m:
             name = unquote(m.group(1))
             if m.group(2) == "question":                                 # body: {"id", "outcome", "answer", "at"}
                 return {"ok": api.record_question(self.path, name, body)}
+            if m.group(2) == "notes":                                    # body: {"text", "said", "at"}
+                return api.add_note(self.path, name, body)
+            if m.group(2) == "memory":                                   # body: {"key": "n12" | "f3", "text" ("" = delete)}
+                return api.change_memory(self.path, name, body)
             return api.forget_person(self.path, name)
         m = re.fullmatch(r"/api/notable/(\d+)/reviewed", route)
         if m:

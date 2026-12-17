@@ -20,8 +20,10 @@ Rules kept here, whoever writes:
     the wait; a question answered or declined is never asked again
   * a person is created when Piper first hears from them; the starter questions are seeded then
 
-Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
+Version 1.3.0 - created 2026-12-01, last modified 2026-12-16
 History:
+    1.3.0  2026-12-16  Notes: what someone asked her to remember (add_note, notes, search_notes), and changing or
+                       deleting one memory by its key (memories, change_memory) - piper_skills/remember.py.
     1.2.0  2026-12-15  Visit summaries: set_summary, unsummarized, visits; context() carries them, and quotes the last
                        talk only while it has no summary. SENSITIVE moved here from people_digest.py.
     1.1.0  2026-12-01  visit_due / last_question_at / mark_asked: the owner's questions alternate between
@@ -44,6 +46,10 @@ from piper_memory.schema import FACT_CATEGORIES, FACT_KINDS, PEOPLE_DDL, QUESTIO
 MAX_TURNS = 400                 # a conversation keeps at most this many lines
 MAX_TEXT = 2000                 # ... each at most this long
 OUTCOMES = ("answered", "declined")
+CONTEXT_NOTES = 12              # this many of the newest notes are always in the prompt; others are searched for
+STOP = frozenset("a an and are about at be can could did do does for from had has have he her his how i if in is it its me my "
+                 "of on or our please she so tell that the their them they this to us was we were what when where which who "
+                 "why will with would you your remember forget know piper wrong right not no don".split())
 OPEN_DAYS = 7                   # something left open is mentioned this long, and only from the last two visits
 
 # a fact mentioning any of these is never stored, whatever the model says
@@ -55,6 +61,11 @@ SENSITIVE = re.compile(
     r"relig\w*|church|mosque|synagogue|pray\w*|god|faith|politic\w*|vote\w*|election|"
     r"democrat\w*|republican\w*|password|address|phone number|lives at|school name|social security|"
     r"police|arrest\w*|crime|drugs?|alcohol|drunk)\b", re.IGNORECASE)
+
+# ... and for a note, which is kept whatever it is about, also these make it private
+NOTE_PRIVATE = re.compile(SENSITIVE.pattern + r"|\b(?:dr|dentist|clinic|appointment|blood|cancer|diabet\w*|insulin|pills?|dose|"
+                          r"prescri\w*|symptom\w*|pain|test results?|psych\w*|counsel\w*|tax(?:es)?|owes?|paid|pays?|invest\w*|"
+                          r"lawyer|court|gay|lesbian|secret|private|confidential)\b", re.IGNORECASE)
 
 
 def now() -> str:
@@ -418,6 +429,75 @@ class People:
             self.db.execute("UPDATE person_facts SET superseded_by = NULL WHERE superseded_by = ?", (fact_id,))
             return self.db.execute("DELETE FROM person_facts WHERE id = ?", (fact_id,)).rowcount > 0
 
+    # ---- notes: what they asked her to remember ---------------------------------------------------------
+    @staticmethod
+    def _note(r) -> dict:
+        return {"id": r["id"], "text": r["text"], "private": bool(r["private"]), "created_at": r["created_at"]}
+
+    def add_note(self, name, text: str, said: str = "", at: str | None = None) -> dict | None:
+        """Keep a note for `name`; the same words again are the same note."""
+        text = " ".join(str(text or "").split())[:500]
+        if not text or not clean_name(name):
+            return None
+        p, at = self.person(name), _iso(at) if at else now()
+        with self.lock, self.db:
+            r = self.db.execute("SELECT id FROM person_notes WHERE person_id = ? AND text = ? COLLATE NOCASE",
+                                (p["id"], text)).fetchone()
+            nid = r["id"] if r else self.db.execute(
+                "INSERT INTO person_notes (person_id, text, said, private, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (p["id"], text, " ".join(str(said or "").split())[:1000], int(bool(NOTE_PRIVATE.search(text))), at, at)).lastrowid
+        return self._note(self.db.execute("SELECT * FROM person_notes WHERE id = ?", (nid,)).fetchone())
+
+    def notes(self, name, private: bool = True, limit: int = 500) -> list[dict]:
+        """`name`'s notes, newest first."""
+        p = self.get(name)
+        return [self._note(r) for r in self.db.execute(
+            "SELECT * FROM person_notes WHERE person_id = ?" + ("" if private else " AND private = 0")
+            + " ORDER BY updated_at DESC, id DESC LIMIT ?", (p["id"], limit))] if p else []
+
+    def search_notes(self, name, question: str, limit: int = 8) -> list[dict]:
+        """`name`'s notes that share words with `question` (any form: "keys" finds "key"), best first; private ones too."""
+        p = self.get(name)
+        words = [w for w in dict.fromkeys(re.findall(r"[^\W_]+", str(question or "").lower())) if len(w) > 1 and w not in STOP]
+        if not p or not words:
+            return []
+        return [self._note(r) for r in self.db.execute(
+            "SELECT n.* FROM person_notes_fts f JOIN person_notes n ON n.id = f.rowid WHERE person_notes_fts MATCH ?"
+            " AND n.person_id = ? ORDER BY f.rank LIMIT ?", (" OR ".join(f'"{w}"' for w in words[:30]), p["id"], limit))]
+
+    def memories(self, name, about: str = "", limit: int = 40) -> list[dict]:
+        """What `name` can ask to change: [{"key": "n12" (note) | "f3" (fact), "text"}] - those that fit `about` first."""
+        notes = {n["id"]: n for n in self.search_notes(name, about, limit // 2) + self.notes(name, limit=limit // 2)}
+        out = [{"key": f"n{n['id']}", "text": n["text"]} for n in notes.values()]
+        return (out + [{"key": f"f{f['id']}", "text": f["text"]} for f in self.facts(name)])[:limit * 2]
+
+    def change_memory(self, name, key: str, text: str = "") -> bool:
+        """Rewrite one of `name`'s own notes or facts, or delete it (no text). A changed fact also clears the portrait,
+        which may repeat it; the nightly digest writes a new one."""
+        p, m = self.get(name), re.fullmatch(r"([nf])(\d+)", str(key or ""))
+        text = " ".join(str(text or "").split())[:500]
+        if not p or not m:
+            return False
+        mid = int(m.group(2))
+        if m.group(1) == "n":
+            with self.lock, self.db:
+                if not text:
+                    return self.db.execute("DELETE FROM person_notes WHERE id = ? AND person_id = ?", (mid, p["id"])).rowcount > 0
+                return self.db.execute("UPDATE person_notes SET text = ?, private = ?, updated_at = ? WHERE id = ? AND person_id = ?",
+                                       (text, int(bool(NOTE_PRIVATE.search(text))), now(), mid, p["id"])).rowcount > 0
+        f = self.fact(mid)
+        if not f or f["person_id"] != p["id"] or f["superseded_by"]:
+            return False
+        if text:
+            self.add_fact(name, text, f["category"], f["kind"], replaces=mid)
+        else:                                       # and what it had replaced: "forget it" doesn't bring the old one back
+            with self.lock, self.db:
+                self.db.execute("WITH RECURSIVE old(id) AS (SELECT ? UNION SELECT pf.id FROM person_facts pf JOIN old"
+                                " ON pf.superseded_by = old.id) DELETE FROM person_facts WHERE id IN (SELECT id FROM old)", (mid,))
+        with self.lock, self.db:
+            self.db.execute("UPDATE people SET portrait = '' WHERE id = ?", (p["id"],))
+        return True
+
     def set_portrait(self, name, text: str):
         with self.lock, self.db:
             self.db.execute("UPDATE people SET portrait = ?, portrait_at = ? WHERE name = ?",
@@ -432,6 +512,8 @@ class People:
         if not p:
             return None
         facts = self.facts(name)
+        notes = self.notes(name, private=False, limit=CONTEXT_NOTES)
+        total = self.db.execute("SELECT COUNT(*) FROM person_notes WHERE person_id = ?", (p["id"],)).fetchone()[0]
         stated = [f["text"] for f in facts if f["kind"] == "stated"][:max_facts]
         asks = [f["text"] for f in sorted(facts, key=lambda f: -f["times"])
                 if f["kind"] == "observed" and f["times"] >= 2][:4]
@@ -444,7 +526,8 @@ class People:
                 last_talk = {"when": last[0]["started_at"], "they_said": said[:3]}
         return {"name": p["name"], "first_met": p["first_met"], "visits": p["visits"], "portrait": p["portrait"],
                 "facts": stated, "often_asks_about": asks, "last_talk": last_talk,
-                "recent_visits": self.visits(name, summary_days)}
+                "recent_visits": self.visits(name, summary_days),
+                "notes": notes, "more_notes": total - len(notes)}
 
     def forget(self, name) -> dict:
         """Everything Piper knows about `name`: their facts, questions, portrait and record, and their
@@ -457,6 +540,7 @@ class People:
         with self.lock, self.db:
             removed["facts"] = self.db.execute("DELETE FROM person_facts WHERE person_id = ?", (p["id"],)).rowcount
             self.db.execute("DELETE FROM person_questions WHERE person_id = ?", (p["id"],))
+            removed["notes"] = self.db.execute("DELETE FROM person_notes WHERE person_id = ?", (p["id"],)).rowcount
             for r in self.db.execute("SELECT id, people, turns, question FROM conversations").fetchall():
                 names = json.loads(r["people"])
                 if who not in (n.lower() for n in names):

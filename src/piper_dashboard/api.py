@@ -2,8 +2,9 @@
 The dashboard's data: plain functions over a (read-only) MemoryStore, returning JSON-ready dicts.
 server.py maps URLs onto them; tests call them directly.
 
-Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
+Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
 History:
+    1.4.0  2026-12-16  Notes: person_notes, add_note, memories, change_memory.
     1.3.0  2026-12-15  add_visit_summary; person_context carries the visit summaries (people.summary_days).
     1.2.0  2026-12-01  Piper herself: self_context, self_detail, delete_self_fact, retire_self_question; the
                        owner's question alternates between about him and about her (one about her a day).
@@ -533,7 +534,7 @@ def person_detail(db_path, name: str) -> dict | None:
         if not person:
             return None
         return {**person, "facts": p.facts(name, current_only=False), "questions": p.questions(name),
-                "conversations": p.conversations(name, limit=10)}
+                "conversations": p.conversations(name, limit=10), "notes": p.notes(name)}
     finally:
         p.close()
 
@@ -638,6 +639,40 @@ def add_conversation(db_path, body: dict) -> dict:
     try:
         cid = p.add_conversation(body, _bank())
         return {"ok": True, "id": cid}
+    finally:
+        p.close()
+
+
+def person_notes(db_path, name: str, question: str = "", everything: bool = False) -> dict:
+    """For conversation: `name`'s notes that fit the question, or all of them."""
+    p = _people(db_path)
+    try:
+        return {"notes": p.notes(name, limit=40) if everything else p.search_notes(name, question)}
+    finally:
+        p.close()
+
+
+def add_note(db_path, name: str, body: dict) -> dict:
+    p = _people(db_path)
+    try:
+        note = p.add_note(name, body.get("text", ""), body.get("said", ""), at=body.get("at"))
+        return {"ok": bool(note), "note": note}
+    finally:
+        p.close()
+
+
+def memories(db_path, name: str, about: str = "") -> dict:
+    p = _people(db_path)
+    try:
+        return {"memories": p.memories(name, about)}
+    finally:
+        p.close()
+
+
+def change_memory(db_path, name: str, body: dict) -> dict:
+    p = _people(db_path)
+    try:
+        return {"ok": p.change_memory(name, body.get("key", ""), body.get("text", ""))}
     finally:
         p.close()
 

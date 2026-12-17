@@ -175,7 +175,7 @@ piper_assistant/
 │   ├── piper_brain/         config, supervisor, quick responder, tools, state, journal, research hold
 │   ├── piper_head/          the head link (face screen), expressions, servos, protocol
 │   ├── piper_vision/        the vision service: camera, face detection, tracking, recognition, following
-│   ├── piper_skills/        spoken skills: meeting people, face tests
+│   ├── piper_skills/        spoken skills: meeting people, remembering, face tests
 │   ├── piper_memory/        research memory: SQLite store, embeddings, concept graph, seeds
 │   ├── piper_research/      research: the loop, synthesis, the daily rhythm, mastery (section 5.5)
 │   ├── piper_mail/          the mail sorter on piper-mind (section 5.5c)
@@ -347,13 +347,14 @@ conversations, not from Wikipedia (design: `people_design.md` in the Claude proj
   fact is checked again in code.
 - **When a visit ends**, the chat model writes a short summary of it (`piper_brain/visit_summarizer.py`, `piper_memory/visit_summary.py`): what it was about, what Piper said herself (an opinion, a promise) and what was left open. During research hours the summary is left to the 05:00 digest, so research gets the GPU back at once. A visit of only a few words gets none. The digest's subject limits apply here too.
 - **In conversation** the supervisor adds what she knows about the person (portrait, facts, what they often ask about, today's earlier visits and the last two before that), with a rule to use it naturally and invent nothing. The last messages themselves carry into a new visit only for the same person, back within `assistant.keep_talk_minutes` (10).
+- **"Remember ..."** (`piper_skills/remember.py`) stores a note at once, on any subject, and she reads it back: "Piper, remember the spare key is in the garage". **"Forget that"** deletes the note she just made, **"forget about the spare key"** finds it, and **"that's wrong, it's in the shed"** corrects the note or fact she used. Notes are told only to the person who asked; those about health, money and the like come up only when they ask about them. Passwords, PINs and card numbers are refused, because the dashboard has no login. These requests are left out of the stored conversation. She can't set reminders: that is what the calendar is for.
 - **"What do you know about me?"** - she tells you. **"Forget me"** / **"forget everything about me"**
   deletes the face prints and everything she knows (their lines are removed from shared conversations), and clears them from the dialog page, `log/dialog.txt` and `daily_journal.md` on the Orin.
 - The dashboard's **People** tab shows everything she keeps about anyone; delete a fact, stop a
   question, or forget a person.
 
 Settings: the `people` section of `config.yaml` (`enabled`, `ask_question`, `ask_min_hours`,
-`digest_minutes`, `summaries`, `summary_days` ...). Schema v6 adds the tables and v8 the visit summaries; the research service migrates the database when it
+`digest_minutes`, `summaries`, `summary_days` ...). Schema v6 adds the tables v8 the visit summaries, and v9 the notes; the research service migrates the database when it
 starts (instant - new tables only).
 
 ### 5.5b Piper herself, and quiet by voice

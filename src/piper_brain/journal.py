@@ -3,8 +3,9 @@ Piper Journal: Date-grouped activity logging to daily_journal.md.
 
 Entries made while Piper is with someone end in _(Name)_, so "forget me" can remove that person's.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.1.1 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.1.1  2026-12-16  NOTE entries count as speech too.
     1.1.0  2026-12-15  Entries say who Piper was with (self.who); forget(name). First version block here.
 """
 
@@ -15,7 +16,7 @@ from datetime import datetime
 JOURNAL_FILE = Path(__file__).resolve().parent.parent.parent / "daily_journal.md"
 
 # entries that quote what was said
-SPEECH = re.compile(r"\*\*\[(?:INTENT\w*|REPLY\w*|FACE_TEST|CALENDAR|PERSON)\]|\*\*\[STATE\][^\n]*\n[^\n]*'")
+SPEECH = re.compile(r"\*\*\[(?:INTENT\w*|REPLY\w*|FACE_TEST|CALENDAR|PERSON|NOTE)\]|\*\*\[STATE\][^\n]*\n[^\n]*'")
 TAGGED = re.compile(r"_\([^()\n]+\)_\s*$", re.MULTILINE)
 
 

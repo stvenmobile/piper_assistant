@@ -10,8 +10,10 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.9.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.10.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.10.0 2026-12-16  "Remember ...", "forget that", "that's wrong, it's ..." change her memory at once
+                       (piper_skills/remember.py).
     1.9.0  2026-12-16  More tool skills: "anything new in my repos?" (piper_skills/repos.py, through Quantum tools) and
                        "what did the research scan find?" (piper_skills/research_finds.py, the vault dashboard).
     1.8.0  2026-12-16  Backups by voice (piper_skills/backups.py, through Quantum tools): "when was the last backup?",
@@ -92,7 +94,7 @@ from piper_brain.quantum_client import QuantumClient
 from piper_brain.vault_client import VaultClient
 from piper_brain.modes import is_go_quiet, is_return
 from piper_brain.self_model import SelfModel
-from piper_brain.visit_summarizer import finish_visit
+from piper_brain.visit_summarizer import chat_llm, finish_visit
 from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
 from piper_head.expression import Expression
@@ -102,6 +104,7 @@ from piper_skills.repos import RepoSkill
 from piper_skills.research_finds import FindsSkill
 from piper_skills.face_test import FaceTest
 from piper_skills.get_to_know import GetToKnow
+from piper_skills.remember import Remember, wants as wants_memory
 from piper_skills.meet_person import MeetPerson, is_forget_request
 from piper_vision.client import VisionClient
 
@@ -280,6 +283,7 @@ def main():
     supervisor.self_model = SelfModel(people)   # ... and about herself, with her research brief
     threading.Thread(target=people.flush, daemon=True).start()   # conversations kept while piper-mind was away
 
+    remember = Remember(skill_ctx, people, chat_llm)     # "remember ...", "forget that", "that's wrong, it's ..."
     face_test = FaceTest(expression, say)       # "Piper, smile", "show me your faces", ...
     quantum = QuantumClient.from_config()       # Quantum tools: None until QUANTUM_TOOLS_TOKEN is in .env
     print("[Quantum] tools " + (f"at {quantum.url}" if quantum else "not set up (QUANTUM_TOOLS_TOKEN)"))
@@ -508,7 +512,26 @@ def main():
                 state["last_interaction_time"] = time.time()
                 continue
 
-            # 2c. Mouth test phrases ("Piper, smile", "test happy talk", "go to sleep", ...)
+            # 2c. Her memory ("remember ...", "forget that", "that's wrong, it's ..."): done now, not overnight. The
+            #     request stays out of the visit's conversation: the note is the record, and forgotten is forgotten
+            memory = wants_memory(user_text)
+            who = active_user or ("Steve" if not meet.active() else None)
+            if memory and who and people.on:
+                start = conversation.last_request()
+                recent = [(who if isinstance(m, HumanMessage) else "Piper", str(m.content)) for m in state["messages"]]
+                set_status(state, "PROCESSING")
+                if remember.handle(user_text, who, recent):
+                    conversation.cut(start)
+                    if memory[0].startswith("forget"):
+                        state["messages"] = []                 # or she'd still know it from these
+                    else:
+                        append_and_truncate_message(state, HumanMessage(content=user_text))
+                        append_and_truncate_message(state, AIMessage(content=remember.said))
+                    set_status(state, "ENGAGED")
+                    state["last_interaction_time"] = time.time()
+                    continue
+
+            # 2d. Mouth test phrases ("Piper, smile", "test happy talk", "go to sleep", ...)
             face_action = face_test.handle(user_text)
             if face_action:
                 journal.log("FACE_TEST", f"'{user_text}'", face_action)
@@ -521,7 +544,7 @@ def main():
 
             append_and_truncate_message(state, HumanMessage(content=user_text))
 
-            # 2d. Tool skills: backups, repos, research finds (through Quantum tools and the vault dashboard)
+            # 2e. Tool skills: backups, repos, research finds (through Quantum tools and the vault dashboard)
             tool = next((t for t in tool_skills if t.wants(user_text)), None)
             if tool is not None:
                 set_status(state, "PROCESSING")
@@ -569,7 +592,7 @@ def main():
                 t_deep = time.time()
                 deep_reply = deep_think.answer(deep_q, state["messages"][:-1],
                                                supervisor.context_prompt(
-                                                   active_user or ("Steve" if not meet.active() else None)))
+                                                   active_user or ("Steve" if not meet.active() else None), deep_q))
                 if deep_reply:
                     print(f"[Piper (Deep, {time.time() - t_deep:.1f} s)]: {deep_reply}")
                     journal.log("REPLY_DEEP", f"Generated: '{deep_reply}'")

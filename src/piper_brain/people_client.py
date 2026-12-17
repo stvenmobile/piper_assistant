@@ -14,8 +14,9 @@ The Orin's link to what Piper knows about people (kept on piper-mind - piper_mem
 Never raises: with piper-mind unreachable (or people.enabled off) she talks as before, knowing nothing
 new, and nothing is lost - conversations and question outcomes wait in the spool.
 
-Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
+Version 1.3.0 - created 2026-12-01, last modified 2026-12-16
 History:
+    1.3.0  2026-12-16  Notes: add_note (spooled if piper-mind is away), search_notes, memories, change_memory.
     1.2.0  2026-12-15  send_visit() returns the conversation's id; send_summary() adds its summary. forget() sends
                        what waits in the spool first and is itself spooled while piper-mind is away.
     1.1.0  2026-12-01  self_context(); record_question(..., about="self") for a question about Piper herself.
@@ -24,6 +25,7 @@ History:
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -31,6 +33,11 @@ import urllib.request
 from pathlib import Path
 
 from piper_brain.config import CONFIG, ROOT_DIR
+
+
+# "what did I ask you to remember?", "read me my notes"
+ALL_NOTES = re.compile(r"\b(?:what|which|everything|anything|all)\b.*\b(?:ask(?:ed)?|t(?:ell|old)|want(?:ed)?) you to (?:remember|note)|"
+                       r"\b(?:my|your) notes\b|\bwhat (?:have you|did you) (?:noted?|remembered)\b", re.IGNORECASE)
 
 
 class PeopleClient:
@@ -104,6 +111,35 @@ class PeopleClient:
         with self.lock:
             self._cache["\0self"] = (self.clock(), data)
         return data
+
+    def search_notes(self, name: str, question: str) -> list[dict]:
+        """`name`'s notes that fit the question - all of them if they ask what she was told to remember."""
+        q = {"all": "1"} if ALL_NOTES.search(question or "") else {"q": str(question or "")[:500]}
+        data = self._call(f"/api/people/{self._name(name)}/notes?{urllib.parse.urlencode(q)}", timeout=2.0)
+        return (data.get("notes") or []) if isinstance(data, dict) else []
+
+    def memories(self, name: str, about: str) -> list[dict] | None:
+        """The notes and facts `name` may change ([{"key", "text"}]); None if piper-mind can't be reached."""
+        data = self._call(f"/api/people/{self._name(name)}/memories?{urllib.parse.urlencode({'q': str(about or '')[:500]})}")
+        return (data.get("memories") or []) if isinstance(data, dict) else None
+
+    def change_memory(self, name: str, key: str, text: str = "") -> bool:
+        """Rewrite one note or fact, or delete it (no text). Not spooled: she says if it didn't happen."""
+        data = self._call(f"/api/people/{self._name(name)}/memory", {"key": key, "text": text})
+        self.forget_cached(name)
+        return bool(isinstance(data, dict) and data.get("ok"))
+
+    def add_note(self, name: str, text: str, said: str = "") -> dict | None:
+        """Keep a note. Returns it with its id, or None if it is only waiting in the spool."""
+        path = f"/api/people/{self._name(name)}/notes"
+        body = {"text": text, "said": said, "at": self.clock()}
+        self.flush()
+        data = self._call(path, body)
+        self.forget_cached(name)
+        if data is None:
+            self._spool(path, body)
+            return None
+        return data.get("note") if isinstance(data, dict) else None
 
     def forget_cached(self, name: str):
         with self.lock:

@@ -23,8 +23,9 @@ is checked here (category, speaker, and a word list) - what's dropped is counted
 A conversation that fails (the model unreachable, bad output) is tried again the next night; after
 MAX_ATTEMPTS it is marked digested with the error, so one bad visit can't block the rest.
 
-Version 1.2.0 - created 2026-12-01, last modified 2026-12-15
+Version 1.3.0 - created 2026-12-01, last modified 2026-12-16
 History:
+    1.3.0  2026-12-16  Writes a portrait for anyone with facts and none (one is cleared when a fact is corrected).
     1.2.0  2026-12-15  Step 4: summaries for recent visits that have none (visit_summary.py).
     1.1.0  2026-12-01  Step 3: what the owner tells Piper about herself (self facts).
     1.0.0  2026-12-01  First version (people design 0.2, phase 1).
@@ -171,6 +172,7 @@ class PeopleDigest:
             for k in ("facts", "confirmed", "updated", "dropped", "self_facts"):
                 out[k] += res[k]
             changed |= res["changed"]
+        changed |= {p["name"] for p in self.people.all() if p["facts"] and not p["portrait"]}
         for name in sorted(changed):
             if deadline is not None and time.monotonic() >= deadline:
                 break

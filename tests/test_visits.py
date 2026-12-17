@@ -4,6 +4,7 @@ Visit summaries, the fresh start of a visit, and "forget me" clearing everything
 Version 1.0.0 - created 2026-12-15, last modified 2026-12-15
 """
 import json
+from urllib.parse import parse_qs
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -128,7 +129,8 @@ class Mind:
         path = req.full_url.replace("http://mind", "")
         self.paths.append(path)
         d = Dashboard(self.db)
-        out = d.handle(path, {}) if req.data is None else d.post(path, json.loads(req.data))
+        route, _, query = path.partition("?")
+        out = d.handle(route, parse_qs(query)) if req.data is None else d.post(path, json.loads(req.data))
 
         class R:
             def __enter__(s): return s

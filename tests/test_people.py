@@ -150,7 +150,7 @@ def test_the_tables_appear_in_an_existing_memory_store(tmp_path):
     con.execute("PRAGMA user_version=5")
     con.close()
     m = MemoryStore(path)
-    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 9
     assert m.db.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
 
 

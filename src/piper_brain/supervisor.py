@@ -1,8 +1,10 @@
 """
 Piper Supervisor: Voice-Driven Autonomous State Machine with Dynamic Context and Remote Ollama.
 
-Version 1.7.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.8.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
 History:
+    1.8.0  2026-12-16  Notes (what they asked her to remember) are in WHAT YOU KNOW ABOUT; when there are more than fit, or
+                       private ones, those that match the question are looked up.
     1.7.0  2026-12-15  Visit summaries in WHAT YOU KNOW ABOUT: earlier today, the last visits, what she said herself and
                        what was left open (known_person_text). llm.num_ctx is set here, not left to the Ollama server.
                        context_prompt(user): the same context for "think carefully" (deep_think).
@@ -192,6 +194,8 @@ def known_person_text(name: str, ctx: dict) -> str:
         lines.append(f"- {f}")
     if ctx.get("often_asks_about"):
         lines.append("- Often asks you about: " + "; ".join(ctx["often_asks_about"]))
+    for n in ctx.get("notes") or []:
+        lines.append(f"- They asked you to remember ({_ago(n.get('created_at'))}): {n['text']}")
     lines += visit_lines(ctx.get("recent_visits"))
     last = ctx.get("last_talk")                # a visit without a summary (yet)
     if last and last.get("they_said"):
@@ -314,7 +318,8 @@ class PiperSupervisor:
         if not (isinstance(last, HumanMessage) and last.content == text):
             state["messages"].append(HumanMessage(content=text))
 
-        context_prompt = self._context_prompt(state.get("active_user"), state.get("user_context"))
+        context_prompt = self._context_prompt(state.get("active_user"), state.get("user_context"),
+                                              state.get("input_text") or "")
 
         max_turns = CONFIG["assistant"].get("max_conversation_turns", 8)
         history_window = state["messages"][-max_turns:]
@@ -345,11 +350,11 @@ class PiperSupervisor:
         state["messages"] = state["messages"][-max_turns:]
         return state
 
-    def context_prompt(self, user) -> str:
+    def context_prompt(self, user, question: str = "") -> str:
         """Everything she knows right now, for a reply to `user` made elsewhere (deep_think)."""
-        return self._context_prompt(user, self._profile(user))
+        return self._context_prompt(user, self._profile(user), question)
 
-    def _context_prompt(self, user, user_context: str = "") -> str:
+    def _context_prompt(self, user, user_context: str = "", question: str = "") -> str:
         """The system prompt with everything Piper knows right now: time, weather, the calendar (for its
         owner), the person she's talking to, herself."""
         current_time_str = get_current_datetime_str()
@@ -382,7 +387,12 @@ class PiperSupervisor:
                 print(f"[Supervisor] Self context failed: {e}")
         if user and self.people is not None:
             try:
-                context_prompt += known_person_text(user, self.people.context(user))
+                known = self.people.context(user)
+                if question and known.get("more_notes"):
+                    have = {n["id"] for n in known.get("notes") or []}
+                    found = [n for n in self.people.search_notes(user, question) if n["id"] not in have]
+                    known = {**known, "notes": found + (known.get("notes") or [])}
+                context_prompt += known_person_text(user, known)
             except Exception as e:                        # never let it stop a reply
                 print(f"[Supervisor] People context failed: {e}")
 

@@ -40,6 +40,7 @@ are views of it).
                       answer; digested (into facts) during the nightly consolidation
     visit_summaries   a visit in a few sentences: what it was about, what Piper said herself, what was left
                       open (v8; an empty summary = nothing to remember, don't write it again)
+    person_notes      what someone asked Piper to remember ("remember the key is in the garage") - theirs alone (v9)
     person_facts      one claim about one person: 'stated' (they said it about themselves) or
                       'observed' (what they ask Piper about); superseded when it changes; embedded
     person_questions  what Piper would like to ask someone (the starter set; later her own)
@@ -50,18 +51,19 @@ are views of it).
 
 Times are ISO-8601 UTC strings. JSON columns hold flexible extras.
 
-Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-15
+Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
 History:
+    1.4.0  2026-12-16  Schema v9: person_notes (what people asked Piper to remember) with full-text search.
     1.3.0  2026-12-15  Schema v8: visit_summaries (visit_summary.py).
     1.2.0  2026-12-01  Schema v7: self_facts, self_questions (self_store.py).
     1.1.0  2026-12-01  Schema v6: people, conversations, person_facts, person_questions (people.py).
                        First version block in this file.
 """
 
-SCHEMA_VERSION = 8              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
+SCHEMA_VERSION = 9              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
                                 # v4: insights, reports, episodes.kind, topics.stage; v5: mastery;
                                 # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions;
-                                # v8: visit_summaries (new table only)
+                                # v8: visit_summaries; v9: person_notes (new tables only)
 
 # upgrades from each older version (applied in order by MemoryStore)
 MIGRATIONS = {
@@ -174,6 +176,28 @@ CREATE TABLE IF NOT EXISTS person_questions (
     created_at  TEXT NOT NULL,
     UNIQUE (person_id, key)
 );
+CREATE TABLE IF NOT EXISTS person_notes (
+    id          INTEGER PRIMARY KEY,
+    person_id   INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,   -- who asked; only they are told it
+    text        TEXT NOT NULL,                 -- the note, readable on its own
+    said        TEXT NOT NULL DEFAULT '',      -- what they said
+    private     INTEGER NOT NULL DEFAULT 0,    -- health, money ...: only in answer to a question about it
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_person_notes  ON person_notes(person_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS person_notes_fts USING fts5(text, content='person_notes', content_rowid='id',
+                                                               tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS person_notes_ai AFTER INSERT ON person_notes BEGIN
+    INSERT INTO person_notes_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS person_notes_ad AFTER DELETE ON person_notes BEGIN
+    INSERT INTO person_notes_fts(person_notes_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS person_notes_au AFTER UPDATE OF text ON person_notes BEGIN
+    INSERT INTO person_notes_fts(person_notes_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO person_notes_fts(rowid, text) VALUES (new.id, new.text);
+END;
 CREATE INDEX IF NOT EXISTS ix_person_facts  ON person_facts(person_id);
 CREATE INDEX IF NOT EXISTS ix_person_qs     ON person_questions(person_id);
 CREATE INDEX IF NOT EXISTS ix_conv_digested ON conversations(digested_at);

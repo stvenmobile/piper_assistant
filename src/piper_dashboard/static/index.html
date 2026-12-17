@@ -907,6 +907,10 @@ async function loadPerson(name) {
   $("#peDetail").innerHTML = `<div class="panel"><h2>${esc(p.name)}</h2>
     <p>${esc(p.portrait || "No portrait yet.")}</p>
     <p class="muted">First met ${when(p.first_met)} · ${p.visits} visits · last seen ${when(p.last_seen)}</p>
+    <h2 style="margin-top:14px">What ${esc(p.name)} asked her to remember</h2>
+    ${p.notes && p.notes.length ? `<table><tbody>${p.notes.map(n => `<tr><td>${esc(n.text)}</td>
+      <td>${n.private ? '<span class="chip">private</span>' : ""}</td><td>${when(n.created_at)}</td>
+      <td><a href="#" data-delnote="${n.id}">delete</a></td></tr>`).join("")}</tbody></table>` : `<span class="muted">Nothing yet.</span>`}
     <h2 style="margin-top:14px">What she knows</h2>
     ${cur.length ? `<table><tbody>${cur.map(fact).join("")}</tbody></table>` : `<span class="muted">Nothing yet.</span>`}
     ${old.length ? `<details style="margin-top:8px"><summary class="muted">${old.length} out of date</summary>
@@ -921,6 +925,8 @@ async function loadPerson(name) {
       <div style="margin:6px 0 10px">${c.turns.map(t => `<div><b>${esc(t.who)}:</b> ${esc(t.text)}</div>`).join("")}</div></details>`).join("")
       || '<span class="muted">None.</span>'}
     <p style="margin-top:14px"><button id="peForget">Forget ${esc(p.name)} entirely</button></p></div>`;
+  document.querySelectorAll("a[data-delnote]").forEach(a => a.onclick = async ev => { ev.preventDefault();
+    await post(`/api/people/${encodeURIComponent(p.name)}/memory`, {key: "n" + a.dataset.delnote}); loadPerson(p.name); });
   document.querySelectorAll("a[data-delfact]").forEach(a => a.onclick = async ev => { ev.preventDefault();
     await post(`/api/people/facts/${a.dataset.delfact}/delete`); loadPerson(name); });
   document.querySelectorAll("a[data-retire]").forEach(a => a.onclick = async ev => { ev.preventDefault();
