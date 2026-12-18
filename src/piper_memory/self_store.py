@@ -12,8 +12,9 @@ Piper herself - what Steve tells her about herself, and the brief of her own res
 The rest of what she knows about herself - her body, models, schedule - the Orin reads from its own
 systems (piper_brain/self_model.py); none of it is stored.
 
-Version 1.0.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.1.0 - created 2026-12-01, last modified 2026-12-18
 History:
+    1.1.0  2026-12-18  research_brief: what changed in her code, from her last weekly review (under 8 days old).
     1.0.0  2026-12-01  First version (self design 0.2).
 """
 from __future__ import annotations
@@ -42,7 +43,7 @@ def first_sentence(text: str, limit: int = 180) -> str:
 def research_brief(con: sqlite3.Connection) -> dict:
     """What Piper has been studying, from her topics and remarks (the same tables the dashboard shows)."""
     con.row_factory = sqlite3.Row
-    out = {"in_progress": [], "deeply_explored": [], "mastery_candidate": None, "overnight": None}
+    out = {"in_progress": [], "deeply_explored": [], "mastery_candidate": None, "overnight": None, "code_changes": None}
     try:
         topics = con.execute("SELECT id, name, status, stage, mastery FROM topics ORDER BY id").fetchall()
     except sqlite3.OperationalError:                       # a database without research
@@ -59,15 +60,16 @@ def research_brief(con: sqlite3.Connection) -> dict:
                                    "position": first_sentence(pos["text"]) if pos else ""})
         if t["mastery"] == "candidate":
             out["mastery_candidate"] = t["name"]
-    night = con.execute("SELECT text, written_at FROM remarks WHERE topic_id IS NULL AND kind = 'overnight'"
-                        " AND superseded_by IS NULL ORDER BY id DESC LIMIT 1").fetchone()
-    if night:
-        try:
-            age = datetime.now(timezone.utc) - datetime.fromisoformat(night["written_at"])
-        except ValueError:
-            age = timedelta(days=99)
-        if age < timedelta(hours=36):
-            out["overnight"] = first_sentence(night["text"], 300)
+    for kind, fresh in (("overnight", timedelta(hours=36)), ("code_changes", timedelta(days=8))):
+        row = con.execute("SELECT text, written_at FROM remarks WHERE topic_id IS NULL AND kind = ?"
+                          " AND superseded_by IS NULL ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
+        if row:
+            try:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(row["written_at"])
+            except ValueError:
+                age = timedelta(days=99)
+            if age < fresh:
+                out[kind] = first_sentence(row["text"], 300) if kind == "overnight" else " ".join(row["text"].split())[:320]
     return out
 
 

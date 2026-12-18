@@ -17,8 +17,10 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.3.1 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
 History:
+    1.4.0  2026-12-18  The weekly report lists every change made to her code since the last one (code_changes.py), with her own
+                       summary of what it means for her; the spoken version is kept as the remark "code_changes".
     1.3.1  2026-12-16  A consolidation cut short by a stop isn't logged as done: after a restart it is run again.
     1.3.0  2026-12-15  Resting topics wake again: the week is counted from the decision to rest them (the event log).
                        It was counted from topics.updated_at, which every research cycle resets, so none ever woke.
@@ -33,7 +35,9 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
+from piper_brain.config import ROOT_DIR
 from piper_research import prompts as P
+from piper_research.code_changes import change_lines, code_changes
 from piper_research.llm import Interrupted, LLMError
 from piper_research.mastery import Mastery, free_slots
 from piper_research.schedule import DAYS, parse_window
@@ -111,6 +115,7 @@ class Curator:
         self.r = r
         self.mem = r.mem
         self.cfg = r.cfg
+        self.code_root = ROOT_DIR                            # the repository she runs from
 
     # ---- topic stages -----------------------------------------------------------------------------
     def open_derived(self, topic_id: int) -> list[dict]:
@@ -432,6 +437,27 @@ class Curator:
         mem.log("report", report=rid, report_kind="daily", spoken=spoken)
         return rid
 
+    def review_code(self, since: str) -> tuple[list[str], str | None]:
+        """The weekly report's "Changes to my code": (its lines, the last commit it covers)."""
+        mem, prev = self.mem, self.mem.reports("weekly", limit=1)
+        after = prev[0]["data"].get("code_head") if prev else None
+        found = code_changes(self.code_root, since, after)
+        if found is None:
+            mem.log("research_error", error="code changes: the repository couldn't be read")
+            return ["_(I couldn't read the history of my code this time)_"], after       # next week covers both
+        if not found["commits"]:
+            return ["_(no changes since the last report)_"], found["head"]
+        said = {}
+        try:
+            said, _ = self._narrate(P.CODE_CHANGES, "Changes to your code, oldest first:\n"
+                                    + "\n".join(change_lines(found, limit=9000)), P.CODE_CHANGES_SCHEMA, ("summary", "spoken"))
+        except LLMError as e:
+            mem.log("research_error", error=f"code changes: {e}"[:200])
+        if said.get("spoken"):
+            mem.set_remark("code_changes", said["spoken"])
+        lines = [said["summary"], ""] if said.get("summary") else []
+        return lines + change_lines(found), found["head"]
+
     def weekly_report(self, since: str, until: str, decisions: list | None = None) -> int:
         mem, r = self.mem, self.r
         dailies = [d for d in mem.reports("daily", limit=10) if d["period_start"] >= since]
@@ -466,8 +492,11 @@ class Curator:
         lines += ["", "## Fell"] + ([f"- {i['statement']} _(#{i['id']}, {i['status']})_" for i in fell] or ["- _(none)_"])
         lines += ["", "## Topic decisions"] + ([f"- **{d['action']}** {d['topic']} - {d['reason']}" for d in decisions or []]
                                                or ["- _(no changes)_"])
+        code, head = self.review_code(since)
+        lines += ["", "## Changes to my code"] + code
         rid = mem.add_report("weekly", since, until, "\n".join(lines),
                              {"balances": bal, "first": first, "held": [i["id"] for i in held],
-                              "fell": [i["id"] for i in fell], "decisions": decisions or [], "narrative_check": checked})
+                              "fell": [i["id"] for i in fell], "decisions": decisions or [], "narrative_check": checked,
+                              "code_head": head})
         mem.log("report", report=rid, report_kind="weekly")
         return rid

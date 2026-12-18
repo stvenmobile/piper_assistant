@@ -2,14 +2,14 @@
 Piper herself (self design 0.2) and quiet by voice: the mode phrases, her questions about herself
 (Steve only, alternating, one a day), the digest's self step, the research brief, the prompt block.
 
-Version 1.0.0 - created 2026-12-01, last modified 2026-12-01
+Version 1.1.0 - created 2026-12-01, last modified 2026-12-18 (1.1.0: the maintenance window)
 """
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from piper_brain.modes import is_go_quiet, is_return
-from piper_brain.self_model import self_text
+from piper_brain.self_model import maintenance_text, self_text
 from piper_dashboard.api import pick_question
 from piper_memory import MemoryStore
 from piper_memory.people import People
@@ -146,6 +146,15 @@ def test_the_prompt_block():
     assert "Birds (resting): Two systems." in t and "Deeply explored (mastered): Death" in t and "Last night: I read" in t
     assert "never invent" in t
     assert self_text({}) == ""
+
+
+def test_maintenance_window_is_told_truthfully():
+    t = maintenance_text("14:00-15:00", datetime(2026, 12, 18, 14, 10))
+    assert "between 2:00 PM and 3:00 PM" in t and "2:10 PM on Friday, December 18, inside that window" in t
+    assert "outside that window" in maintenance_text("14:00-15:00", datetime(2026, 12, 18, 15, 0))
+    assert "inside" in maintenance_text("23:30-00:30", datetime(2026, 12, 18, 0, 10))
+    assert maintenance_text("", datetime.now()) == "" and maintenance_text("later", datetime.now()) == ""
+    assert "- Every day between 2:00 PM" in self_text({}, maintenance=t)
 
 
 def test_first_sentence():

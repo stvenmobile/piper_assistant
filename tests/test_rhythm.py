@@ -64,6 +64,9 @@ class CurLLM:
             draft = dict(line.split(": ", 1) for line in user.split("DRAFT:\n", 1)[1].split("\n"))
             fixed = {k: v.replace("it resolves everything", "it may explain a little") for k, v in draft.items()}
             return {**fixed, "changes": ["toned down 'resolves everything'"] if fixed != draft else []}
+        if schema is P.CODE_CHANGES_SCHEMA:
+            self.shown = user
+            return {"summary": "I can keep notes now.", "spoken": "I learned to keep notes this week."}
         if schema is P.WEEKLY_SCHEMA:
             return {"overview": "A week of radical pairs."}
         if schema is P.SPAWN_SCHEMA:
@@ -94,7 +97,9 @@ def cur(two_topics):  # noqa: F811
     mem, llm, r, birds, quantum, ids = two_topics
     llm.synth = insight
     r.llm = CurLLM(llm)
-    return mem, llm, r, birds, quantum, Curator(r)
+    c = Curator(r)
+    c.code_root = "/nowhere"                                # never this repository's own history
+    return mem, llm, r, birds, quantum, c
 
 
 def test_checkpoint_sets_topic_stages(cur):

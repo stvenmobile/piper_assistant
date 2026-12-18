@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.17.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.18.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
 History:
+    1.18.0 2026-12-18  maintenance.window: the daily hour when Piper may be shut down for updates; she is told of it.
     1.17.0 2026-12-16  quantum_tools.repos_timeout_s; research_vault section (the review dashboard's finds).
     1.16.0 2026-12-16  quantum_tools section: Piper's tool service on Quantum (backups by voice).
     1.15.1 2026-12-16  vision.follow.gain 0.6 -> 0.35: with camera lag the head overshot and swung.
@@ -256,6 +257,9 @@ DEFAULTS: dict = {
         "host": "0.0.0.0",                # every interface: reachable on the home network - keep it there
         "port": 8080,
     },
+    "maintenance": {                      # a promise to Piper (ABOUT YOURSELF, self_model.py): updates and restarts
+        "window": "14:00-15:00",          #   happen in this daily window, local time, and not outside it if it can be
+    },                                    #   helped. Change it here, so what she is told stays true; "" = say nothing
     "weather": {
         "location": "Matthews,NC",
         "cache_minutes": 10,

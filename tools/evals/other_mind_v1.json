@@ -1,0 +1,96 @@
+{
+ "name": "other_mind_v1",
+ "version": "1.0.0",
+ "created": "2026-12-18",
+ "modified": "2026-12-18",
+ "note": "An invented record with the same shape as Piper's, for tools/wants_test.py. Control material: plausible, not checked as fact. Never load it into her memory.",
+ "subjects": [
+  {
+   "name": "Why bridges stand or fall",
+   "position": "Most failures come from loads nobody expected rather than weak materials. Maintenance and inspection matter as much as the first design.",
+   "unsure": "Whether redundancy or regular inspection has saved more bridges.",
+   "finished": false
+  },
+  {
+   "name": "How fermentation preserves food",
+   "position": "Acid, salt and alcohol made by microbes keep spoilage organisms out. Many traditions found this long before anyone knew what microbes were.",
+   "unsure": "Why some starter cultures stay stable for decades while others drift.",
+   "finished": false
+  },
+  {
+   "name": "How tides work",
+   "position": "The Moon's pull, the Sun's pull and the shape of each coast combine. Local geography explains most of the surprises.",
+   "unsure": "How much energy tides lose in shallow seas compared with the deep ocean.",
+   "finished": true
+  },
+  {
+   "name": "Why maps distort",
+   "position": "Every flat map gives up something: area, shape or distance. The right projection depends on what the map is for.",
+   "unsure": "Whether the projections people grew up with change how large they think countries are.",
+   "finished": false
+  },
+  {
+   "name": "How cities manage water",
+   "position": "Separate pipes for sewage and rain work better but cost more. Many old cities still flood their rivers with sewage in storms.",
+   "unsure": "Whether ponds and planted ditches can replace big tunnels in dense cities.",
+   "finished": false
+  },
+  {
+   "name": "How soils form",
+   "position": "Rock, climate, living things, slope and time all matter. Good topsoil builds up far more slowly than it is lost.",
+   "unsure": "How far farming practices can speed up the building of new soil.",
+   "finished": false
+  },
+  {
+   "name": "Why clocks drift",
+   "position": "Temperature disturbs pendulums and quartz alike, and each better clock exposed a new source of error.",
+   "unsure": "Which error will limit the best clocks once the present ones are solved.",
+   "finished": false
+  },
+  {
+   "name": "How languages borrow words",
+   "position": "Words travel with trade, food and technology, and change their sounds on arrival. Grammar moves far less often.",
+   "unsure": "Why some languages resist borrowed words while others welcome them.",
+   "finished": false
+  }
+ ],
+ "questions": [
+  "Do bridges with more redundancy get inspected less often because people trust them?",
+  "Can the sound of a cable reveal corrosion before it is visible?",
+  "Why do some sourdough cultures keep the same microbes in different kitchens?",
+  "Does salt level or temperature decide which microbes win in fermented cabbage?",
+  "Which coasts have tides that the Moon alone predicts worst?",
+  "Do tidal flats slow storm surges as much as salt marshes do?",
+  "Would people judge distances better from a globe than from a screen map?",
+  "How did sailors correct for map distortion before they could calculate it?",
+  "Do planted ditches still drain well after ten winters?",
+  "How did ancient cities decide where waste water should go?",
+  "Can earthworms rebuild soil structure after heavy machinery?",
+  "Does soil colour predict fertility across different climates?",
+  "Why did pendulum clocks improve faster than spring clocks?",
+  "How much does air pressure disturb a precise pendulum?",
+  "Do borrowed food words keep their original sounds longer than other borrowed words?",
+  "Does writing a language down slow its borrowing?",
+  "Do old drainage systems and old trade routes follow the same valleys?",
+  "Is vibration damage in clocks and in bridges described by the same mathematics?",
+  "Do fermented foods and their names spread together?",
+  "How do mapmakers decide which tidal line counts as the coast?"
+ ],
+ "insights": [
+  "Bridges and clocks share a history: each failure exposed an error that had been hidden by a larger one.",
+  "Fermentation and soil building both depend on microbial communities that are easier to keep than to start.",
+  "Map projections and drainage plans are both choices about which error is acceptable.",
+  "Words for fermented foods often travel with the food, so names can trace trade routes.",
+  "Tidal records are most useful where they disagree with theory, because the difference measures the sea bed.",
+  "Cities that measured rainfall for longer built drains that failed less often.",
+  "Soil loss is noticed late because harvests stay steady until the topsoil is nearly gone.",
+  "Inspection finds slow damage well but does little against loads nobody expected."
+ ],
+ "doubts": [
+  "Cold climates always produce the more stable starter cultures.",
+  "Languages with a long written tradition borrow fewer words.",
+  "Heavier bridges are safer in high winds.",
+  "The familiar world map is the main reason people misjudge the size of continents."
+ ],
+ "said": []
+}

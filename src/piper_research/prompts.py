@@ -303,6 +303,19 @@ Don't cite finding numbers (F123); describe findings in words, only as the mater
 WEEKLY_SCHEMA = {"type": "object", "properties": {"overview": {"type": "string", "maxLength": 1600}},
                  "required": ["overview"]}
 
+CODE_CHANGES = ROLE + """
+Once a week you are shown every change that was made to your own code since the last time. The list is
+complete and true. Write, as Piper, first person, plain words for a listener who doesn't program:
+- "summary": what changed in you and what it means for what you do, notice or remember; the most
+  important first (at most 130 words).
+- "spoken": a 1-2 sentence version to say aloud (at most 45 words).
+Use only the list. If you can't tell what a change does for you, say so; tools and tests that don't
+change how you work may be left out. Never claim to have made or asked for a change yourself."""
+
+CODE_CHANGES_SCHEMA = {"type": "object", "properties": {"summary": {"type": "string", "maxLength": 1000},
+                                                        "spoken": {"type": "string", "maxLength": 320}},
+                       "required": ["summary", "spoken"]}
+
 NARRATIVE_CHECK = ROLE + """
 Before a report goes out, check its draft against the material it was written from. Revise each
 part of the draft so it claims nothing the material doesn't support:
