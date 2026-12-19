@@ -245,6 +245,17 @@ Type `q` and Enter to stop cleanly, or say "shut down".
 the conversation. The microphone is never opened and Piper never speaks, so calls nearby can't
 trigger her. Research, vision and the head run as usual, and `q` + Enter stops it.
 
+### 5.4b Daily updates (maintenance window, 2:00-3:00 PM)
+
+| When | Where | What |
+|---|---|---|
+| before | QUANTUM | an update is staged in `data/promote/` (commit message and file list); **you approve it**: `powershell -ExecutionPolicy Bypass -File deploy\promote\approve.ps1` (`-Diff` shows every line, `-Cancel` withdraws) |
+| 2:01 PM | QUANTUM | `deploy/promote/promote.ps1` checks that it is exactly what you approved, runs the tests, commits those files and pushes. Anything wrong: it stops, and the update stays staged |
+| 2:10 PM | Orin | `deploy/orin/daily-update.sh` waits for a conversation to end, stops Piper, pulls and starts her again, every day. A version that doesn't stay up is replaced by the previous one |
+| by hand | piper-mind | `deploy/piper-mind/update.sh`: backup, pull, restart. Needed when research, the memory, the dashboard or the mail sorter changed |
+
+Set up once: `deploy/promote/install-task.ps1` (elevated) on QUANTUM, `bash deploy/orin/daily-update.sh --install` on the Orin. After that Piper runs in tmux: `tmux attach -t piper` to watch her, Ctrl+B then D to leave. Logs: `data/promote/promote.log` and `log/daily-update.log`.
+
 ### 5.5 Research
 
 `./start_quiet.sh` starts Piper's research **rhythm** (`research.session_hours: 0`, the default):
