@@ -11,14 +11,16 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
                                left over goes to the re-judging backlog
     07:00         REPORT       the daily report (and the weekly one on the weekly day)
     08:00-02:00   PAUSE        the PC's GPU is left to conversation - every day (pause_days)
-    otherwise     EXPLORE      research and synthesis cycles (synthesis.py decides which), with a
+    otherwise     EXPLORE      the night starts with her FREE TIME (free_time.py: half an hour, her choice); then
+                               research and synthesis cycles (synthesis.py decides which), with a
                                CHECKPOINT every hour: topic stages updated, logged
 
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
+Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
 History:
+    1.5.0  2026-12-18  The daily report shows her free time: what she chose, what she found, what she said looking back.
     1.4.0  2026-12-18  The weekly report lists every change made to her code since the last one (code_changes.py), with her own
                        summary of what it means for her; the spoken version is kept as the remark "code_changes".
     1.3.1  2026-12-16  A consolidation cut short by a stop isn't logged as done: after a restart it is run again.
@@ -38,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from piper_brain.config import ROOT_DIR
 from piper_research import prompts as P
 from piper_research.code_changes import change_lines, code_changes
+from piper_research.free_time import FreeTime
 from piper_research.llm import Interrupted, LLMError
 from piper_research.mastery import Mastery, free_slots
 from piper_research.schedule import DAYS, parse_window
@@ -424,6 +427,13 @@ class Curator:
             mastery.append(f"- **Mastered:** {json.loads(d)['name']} - now deeply explored, with its mastery brief.")
         if mastery:
             lines += ["", "## Mastery"] + mastery
+        try:
+            mine = FreeTime(r, {}).report_lines(since, until)
+        except Exception as e:                               # never let it stop the report
+            mem.log("research_error", error=f"report, free time: {type(e).__name__}: {e}"[:200])
+            mine = []
+        if mine:
+            lines += ["", "## My free time"] + mine
         if decisions:
             lines += ["", "## Topic decisions"] + [f"- **{d['action']}** {d['topic']} - {d['reason']}" for d in decisions]
         lines += ["", "## Housekeeping",

@@ -49,10 +49,14 @@ are views of it).
     self_facts        where she lives, who built her and why, her name, history, makers, hopes
     self_questions    what she would like to ask Steve about herself (self_questions.yaml)
 
+    free_choices      her free time (v10): what she was offered each night, what she chose and why, what came of it, and
+                      whether she'd choose it again (free_store.py)
+
 Times are ISO-8601 UTC strings. JSON columns hold flexible extras.
 
-Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
+Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
 History:
+    1.5.0  2026-12-18  Schema v10: free_choices (her nightly free time).
     1.4.0  2026-12-16  Schema v9: person_notes (what people asked Piper to remember) with full-text search.
     1.3.0  2026-12-15  Schema v8: visit_summaries (visit_summary.py).
     1.2.0  2026-12-01  Schema v7: self_facts, self_questions (self_store.py).
@@ -60,10 +64,10 @@ History:
                        First version block in this file.
 """
 
-SCHEMA_VERSION = 9              # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
+SCHEMA_VERSION = 10             # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
                                 # v4: insights, reports, episodes.kind, topics.stage; v5: mastery;
                                 # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions;
-                                # v8: visit_summaries; v9: person_notes (new tables only)
+                                # v8: visit_summaries; v9: person_notes; v10: free_choices (new tables only)
 
 # upgrades from each older version (applied in order by MemoryStore)
 MIGRATIONS = {
@@ -424,4 +428,28 @@ CREATE TRIGGER IF NOT EXISTS findings_au AFTER UPDATE OF text ON findings BEGIN
 END;
 """
 
-DDL += PEOPLE_DDL
+FREE_KINDS = ("question", "conclusion", "new", "return", "nothing")   # what a free hour can go to
+FREE_DDL = """
+CREATE TABLE IF NOT EXISTS free_choices (
+    night          TEXT PRIMARY KEY,                  -- local date
+    options        TEXT NOT NULL,                     -- JSON, in the order shown: [{"kind", "text", "subject", "ref"}]
+    picked         INTEGER NOT NULL,                  -- its place in options
+    kind           TEXT NOT NULL,                     -- FREE_KINDS
+    text           TEXT NOT NULL,                     -- the option as she read it
+    subject        TEXT NOT NULL,                     -- the bare question, conclusion or article title
+    ref            TEXT NOT NULL DEFAULT '{}',        -- JSON: {"topic", "question" | "insight"} or {"title"}
+    why            TEXT NOT NULL DEFAULT '',          -- her stated reason (not shown to conversation)
+    thinking       TEXT NOT NULL DEFAULT '',
+    model          TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL DEFAULT 'chosen',    -- chosen (under way) | done | cut short
+    work           TEXT NOT NULL DEFAULT '[]',        -- JSON: [{"question", "answer", "pages", "notes" | "episode"}]
+    chosen_at      TEXT NOT NULL,
+    ended_at       TEXT,
+    came_of_it     TEXT NOT NULL DEFAULT '',          -- looking back, the next night
+    again          TEXT NOT NULL DEFAULT '',          -- yes | no | unsure
+    again_why      TEXT NOT NULL DEFAULT '',
+    looked_back_at TEXT
+);
+"""
+
+DDL += PEOPLE_DDL + FREE_DDL

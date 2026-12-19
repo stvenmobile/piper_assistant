@@ -4,6 +4,10 @@ so every finding can point at the exact version it came from), and cut it into p
 
 Pages are cached on disk for a week (data/research/wiki/), so re-reading a page costs nothing
 and Wikipedia sees few requests.
+
+Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+History:
+    1.1.0  2026-12-18  random_subjects: articles nobody picked, for Piper's free time. First version block in this file.
 """
 import hashlib
 import json
@@ -99,6 +103,25 @@ class Wikipedia:
         """Page titles for a search, best first."""
         data = self._get(action="query", list="search", srsearch=query, srlimit=limit, srnamespace=0)
         return [s["title"] for s in data.get("query", {}).get("search", [])]
+
+    def random_subjects(self, n: int = 2, avoid=frozenset(), min_bytes: int = 12000, tries: int = 8) -> list[dict]:
+        """`n` random articles ([{"title", "about"}]) long enough to learn something from. Lists and living persons are
+        left out: the research side of Piper never looks people up."""
+        out = []
+        for _ in range(tries):
+            data = self._get(action="query", generator="random", grnnamespace=0, grnlimit=20, prop="info|extracts|pageprops",
+                             exintro=1, explaintext=1, exlimit=20, ppprop="disambiguation")
+            for p in data.get("query", {}).get("pages", []):
+                title, about = p.get("title", ""), " ".join((p.get("extract") or "").split())
+                if (p.get("length", 0) < min_bytes or len(about) < 80 or "disambiguation" in (p.get("pageprops") or {})
+                        or re.match(r"(?:List|Index|Outline|Timeline) of |\d{4} ", title) or title.strip().lower() in avoid
+                        or re.search(r"\((?:[^()]*[;,] )?born\b", about[:400])):
+                    continue
+                out.append({"title": title, "about": about})
+                avoid = set(avoid) | {title.strip().lower()}
+                if len(out) == n:
+                    return out
+        return out
 
     def page(self, title: str) -> dict | None:
         """{"title", "revid", "url", "text"} (redirects followed), or None if there's no such page."""

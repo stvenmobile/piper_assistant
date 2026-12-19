@@ -864,6 +864,25 @@ const CAT = {hobbies: "hobby", interests: "interest", work_and_projects: "projec
              likes: "likes", how_to_talk: "how to talk", asks_about: "asks about"};
 let pePerson = null;
 const SCAT = {place: "place", origin: "origin", name: "name", history: "history", makers: "makers", hopes: "hopes"};
+const FKIND = {question: "her own question", conclusion: "checking herself", new: "new subject", return: "went back to it", nothing: "nothing"};
+function freePanel(f) {
+  if (!f) return "";
+  const link = n => /^https?:/.test(n.url) ? `<a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>` : esc(n.title);
+  const n = {}; f.choices.forEach(c => n[c.kind] = (n[c.kind] || 0) + 1);
+  return `<div class="panel"><h2>Her free time</h2>
+    <p class="muted" style="margin:0 0 8px">Half an hour a night is hers. She chooses, it is really done, and the next night she looks back.
+      Paused, she gets none and doesn't talk about it; nothing is erased.
+      <button id="freePause" data-do="${f.paused ? "resume" : "pause"}">${f.paused ? "Resume" : "Pause"}</button></p>
+    ${f.choices.length ? `<p>${Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="chip">${esc(FKIND[k] || k)} ${v}</span>`).join(" ")}</p>`
+      + f.choices.map(c => `<details style="margin-top:6px"><summary>${esc(c.night)} · <span class="chip">${esc(FKIND[c.kind] || c.kind)}</span>
+        ${esc(c.subject)}${c.again ? ` <span class="muted">· again? ${esc(c.again)}</span>` : c.status !== "done" ? ` <span class="muted">· ${esc(c.status === "chosen" ? "under way" : c.status)}</span>` : ""}</summary>
+        <p><b>Why:</b> ${esc(c.why)}</p>
+        ${c.work.map(w => `<p><b>${esc(w.question)}</b><br>${esc(w.answer || "No answer found.")}</p>
+          ${(w.notes || []).length ? `<ul>${w.notes.map(x => `<li>${esc(x.text)} <span class="muted">(${link(x)})</span></li>`).join("")}</ul>` : ""}`).join("")}
+        ${c.looked_back_at ? `<p><b>Looking back:</b> ${esc(c.came_of_it)} <b>Again? ${esc(c.again)}.</b> ${esc(c.again_why)}</p>` : ""}
+        <p class="muted">She could also have chosen: ${c.options.filter((o, i) => i !== c.picked).map(o => esc(o.subject)).join(" · ")}</p></details>`).join("")
+      : `<span class="muted">Nothing yet - her first choice comes at the start of the next research night.</span>`}</div>`;
+}
 async function loadSelf() {
   let me;
   try { me = await get("/api/self"); } catch (e) { $("#peSelf").innerHTML = ""; return; }
@@ -876,7 +895,9 @@ async function loadSelf() {
       : `<span class="muted">Nothing yet.</span>`}
     <h2 style="margin-top:14px">Her questions about herself</h2>
     <table><tbody>${me.questions.map(q => `<tr><td>${esc(q.text)}</td><td><span class="chip">${esc(q.status)}</span></td>
-      <td>${esc(q.answer || "")}</td><td>${q.status === "open" ? `<a href="#" data-retself="${q.id}">don't ask</a>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      <td>${esc(q.answer || "")}</td><td>${q.status === "open" ? `<a href="#" data-retself="${q.id}">don't ask</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` + freePanel(me.free_time);
+  const ps = $("#freePause");
+  if (ps) ps.onclick = async () => { await post(`/api/self/free_time/${ps.dataset.do}`); loadSelf(); };
   document.querySelectorAll("a[data-delself]").forEach(a => a.onclick = async ev => { ev.preventDefault();
     await post(`/api/self/facts/${a.dataset.delself}/delete`); loadSelf(); });
   document.querySelectorAll("a[data-retself]").forEach(a => a.onclick = async ev => { ev.preventDefault();

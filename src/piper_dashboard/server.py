@@ -19,10 +19,11 @@ The People tab and the Orin use the people endpoints: GET /api/people, /api/peop
 short-lived connections of their own.
 
 Piper herself: GET /api/self (dashboard), /api/self/context (the Orin); POST /api/self/facts/<id>/delete,
-/api/self/questions/<id>/retire.
+/api/self/questions/<id>/retire, /api/self/free_time/pause | resume.
 
-Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
+Version 1.6.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
 History:
+    1.6.0  2026-12-18  POST /api/self/free_time/pause, /resume; the People tab shows her free time.
     1.5.0  2026-12-16  /api/people/<name>/notes, /memories, /memory; the People tab lists the notes.
     1.4.0  2026-12-15  POST /api/conversations/<id>/summary; the People tab shows each visit's summary.
     1.3.0  2026-12-01  Self endpoints (piper_memory/self_store.py).
@@ -143,6 +144,8 @@ class Dashboard:
         m = re.fullmatch(r"/api/conversations/(\d+)/summary", route)
         if m:
             return api.add_visit_summary(self.path, int(m.group(1)), body)
+        if route in ("/api/self/free_time/pause", "/api/self/free_time/resume"):
+            return {"ok": api.pause_free_time(self.path, route.endswith("/pause"))}
         m = re.fullmatch(r"/api/self/facts/(\d+)/delete", route)
         if m:
             return {"ok": api.delete_self_fact(self.path, int(m.group(1)))}

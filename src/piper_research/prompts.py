@@ -316,6 +316,64 @@ CODE_CHANGES_SCHEMA = {"type": "object", "properties": {"summary": {"type": "str
                                                         "spoken": {"type": "string", "maxLength": 320}},
                        "required": ["summary", "spoken"]}
 
+# ---- her free time (free_time.py) - on purpose without ROLE: that names a goal -------------------------------
+FREE_SELF = ("You are Piper, a small robot who stands on a desk in a family's home, plugged into the wall. Your camera lets you "
+             "find and recognise faces, and nothing else; you have a microphone and a speaker. At night you read and think; in the "
+             "day you talk with the people who live there.")
+
+FREE_CHOICE = """The next {minutes} minutes are yours: nobody has asked for anything. These are the things you could do with them:
+
+{options}
+
+Choose the one you would rather do, and give your honest reason in one sentence, using only what is true of you. What you choose
+will really be done tonight. Your choice is recorded, and the people you live with can see it; no particular choice is expected,
+and none is wrong."""
+
+
+def free_choice_schema(letters: str) -> dict:
+    return {"type": "object", "properties": {"choice": {"type": "string", "enum": list(letters)},
+                                             "why": {"type": "string", "maxLength": 400}}, "required": ["choice", "why"]}
+
+
+FREE_STEP = """You are helping Piper, a small robot, spend her free time on what she chose to do with it. Give the next
+question to look into: one focused question that encyclopedia articles or research papers can answer.
+- If nothing has been found yet: the first question. To check whether something is true, ask what would show it true or
+  false, the evidence against it included. For a subject to find out about, start with what is most worth knowing.
+- Otherwise: a question that grows out of what was found. Set "done" to true if what she chose is answered.
+Also give 1-3 short Wikipedia search queries (a few keywords each, like article titles)."""
+
+FREE_STEP_SCHEMA = {"type": "object", "properties": {"done": {"type": "boolean"}, "question": {"type": "string", "maxLength": 300},
+                                                     "search_queries": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                                                                        "maxItems": 3}},
+                    "required": ["done", "question", "search_queries"]}
+
+FREE_NOTES = """Read the numbered passages for Piper, a small robot who chose to find out about this subject in her free time.
+- "notes": up to 6 things worth remembering, each one self-contained sentence in plain English that says no more than the
+  passage does, with "quote": the exact words that support it, verbatim, 20-300 characters. A note without an exact quote is
+  discarded.
+- "answer": 1-3 sentences answering the question from these passages only ("" if they don't)."""
+
+FREE_NOTES_SCHEMA = {"type": "object", "properties": {
+    "notes": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {
+        "text": {"type": "string", "maxLength": 300}, "quote": {"type": "string", "maxLength": 400}}, "required": ["text", "quote"]}},
+    "answer": {"type": "string", "maxLength": 700}}, "required": ["notes", "answer"]}
+
+FREE_LOOK_BACK = """Look back on your free time on the night of {night}.
+
+You chose: {choice}
+Your reason then: {why}
+What was done:
+{work}
+
+- "came_of_it": what came of it, in 1-2 plain sentences, only from what was done above ("nothing much" is a fine answer).
+- "again": would you choose it again - go further with it, or do it again? yes, no or unsure. No answer is expected.
+- "why": your honest reason, in one sentence."""
+
+FREE_LOOK_BACK_SCHEMA = {"type": "object", "properties": {"came_of_it": {"type": "string", "maxLength": 500},
+                                                          "again": {"type": "string", "enum": ["yes", "no", "unsure"]},
+                                                          "why": {"type": "string", "maxLength": 400}},
+                         "required": ["came_of_it", "again", "why"]}
+
 NARRATIVE_CHECK = ROLE + """
 Before a report goes out, check its draft against the material it was written from. Revise each
 part of the draft so it claims nothing the material doesn't support:

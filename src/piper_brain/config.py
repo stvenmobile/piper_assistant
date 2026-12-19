@@ -7,6 +7,7 @@ merged, so a partial section is fine), and a few environment variables override 
 Version 1.18.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
 History:
     1.18.0 2026-12-18  maintenance.window: the daily hour when Piper may be shut down for updates; she is told of it.
+                       research.free_time: half an hour a night that is hers.
     1.17.0 2026-12-16  quantum_tools.repos_timeout_s; research_vault section (the review dashboard's finds).
     1.16.0 2026-12-16  quantum_tools section: Piper's tool service on Quantum (backups by voice).
     1.15.1 2026-12-16  vision.follow.gain 0.6 -> 0.35: with camera lag the head overshot and swung.
@@ -178,6 +179,12 @@ DEFAULTS: dict = {
             "report_at": "07:00",         # the daily report (dashboard + a remark Piper can say)
             "weekly_day": "sun",          # the weekly report and topic decisions (retire/rest/spawn/propose)
             "block_minutes": 60,          # a checkpoint this often while exploring
+        },
+        "free_time": {                    # piper_research/free_time.py: at the start of the night she chooses what to do
+            "enabled": True,              #   (the dashboard can pause it, too)
+            "minutes": 30,
+            "new_subjects": 2,            # random Wikipedia articles among the options
+            "max_steps": 4,               # at most this many questions, one growing out of the other
         },
         "windows": [],                    # optional timed windows instead ([] = none), local time; a window
                                           #   may cross midnight ("22:00-06:00"). Env: "01:00-08:00,13:00-14:00"

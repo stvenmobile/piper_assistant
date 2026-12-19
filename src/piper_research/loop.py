@@ -26,6 +26,11 @@ step() decides between this research cycle and a SYNTHESIS cycle (synthesis.py),
 nothing new and looks for relationships between findings already known.
 
 All of it is recorded in the memory store with provenance, and logged as events.
+
+Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+History:
+    1.2.0  2026-12-18  cycle(question=, insight=): research a given question, and weigh the result against a given insight
+                       (her free time, free_time.py). First version block in this file.
 """
 import json
 import random
@@ -335,8 +340,10 @@ class Researcher(SynthesisMixin):
         return r.get("relation", "neither")
 
     # ---- one cycle ----------------------------------------------------------------------------
-    def cycle(self, topic_name: str | None = None, topic: dict | None = None) -> dict:
-        """One research cycle (on `topic`, or one chosen now). step() picks between this and synthesis."""
+    def cycle(self, topic_name: str | None = None, topic: dict | None = None, question: dict | None = None,
+              insight: dict | None = None) -> dict:
+        """One research cycle (on `topic`, or one chosen now). step() picks between this and synthesis.
+        question: {"question", "why", "queries"} to research, instead of one picked now; insight: test this one with it."""
         t0 = time.monotonic()
         usage0 = self.llm.usage()
         topic = topic or self.choose(topic_name)
@@ -347,7 +354,7 @@ class Researcher(SynthesisMixin):
         self.mem.log("topic_chosen", topic=topic["name"], topic_id=tid)
         self.say(f"[Research] Topic: {topic['name']}")
 
-        q = self.next_question(topic)
+        q = question or self.next_question(topic)
         ep = self.mem.start_episode(tid, angle=q["question"], model=self.llm.model)
         self.mem.log("question", topic_id=tid, episode=ep, question=q["question"], why=q["why"], queries=q["queries"])
         self.say(f"[Research]   Q: {q['question']}")
@@ -368,7 +375,7 @@ class Researcher(SynthesisMixin):
             answer, new_ids = self.extract(topic, ep, q["question"], pages, chosen, stats)
             self._check()
             self.cross_links(tid, new_ids, stats)
-            insight = self.mem.insight_for_question(q["question"])     # a DERIVED question: test its insight
+            insight = insight or self.mem.insight_for_question(q["question"])     # a DERIVED question: test its insight
             if insight and insight["status"] not in ("rejected", "dropped"):
                 self._check()
                 self.weigh_evidence(insight, ep, new_ids, stats)

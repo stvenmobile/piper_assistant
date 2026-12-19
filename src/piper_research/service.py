@@ -28,8 +28,9 @@ Ctrl+C (or SIGTERM) stops within a few seconds: the running model call is droppe
 cycle recorded as 'interrupted'. Only a report, a session summary or a request from the dashboard is
 finished first.
 
-Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
+Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
 History:
+  1.3.0  2026-12-18  The rhythm starts the night with Piper's free time (free_time.py), once a night.
   1.2.0  2026-12-16  A stop no longer waits for the running model call (llm.py 1.1.0); it could take minutes.
   1.1.1  2026-11-25  nap(): never sleep a negative time. The deadline could pass between the loop check
                      and time.sleep(), which raised ValueError and killed the service (Orin trial,
@@ -52,6 +53,7 @@ from piper_memory import EmbedError, open_memory      # noqa: E402
 from piper_memory.seeds import load_seeds             # noqa: E402
 from piper_research import (Interrupted, LLMError, OllamaChat, Researcher, Schedule, Wikipedia,  # noqa: E402
                             WikiError)
+from piper_research.free_time import FreeTime           # noqa: E402
 from piper_research.hold import HoldGate               # noqa: E402
 from piper_research.mastery import apply_requests       # noqa: E402
 from piper_research.rhythm import Curator, Rhythm       # noqa: E402
@@ -135,10 +137,28 @@ def _research_step(r, mem, cfg) -> str:
     return "ok"
 
 
+def _free_time(free, mem, now) -> str:
+    """Tonight's free time, with the usual error handling: 'ok' | 'stop' | 'retry'. It never stops the research: after three
+    errors the night is given up."""
+    try:
+        free.run(now, rest=nap)
+        return "ok"
+    except Interrupted:
+        return "stop"
+    except Exception as e:
+        if not isinstance(e, (LLMError, WikiError, EmbedError, LookupError)):
+            traceback.print_exc()
+        print(f"[Research] Free time: {type(e).__name__}: {e}")
+        mem.log("research_error", error=f"free time: {type(e).__name__}: {e}"[:200])
+        if not free.failed(now, str(e)):
+            nap(120)
+        return "retry"
+
+
 def run_rhythm(r, mem, cfg):
     """Research with no end, in the daily rhythm (rhythm.py). Reports are written only for days the
     service was running at report time (no catching up on start)."""
-    rh, cur = Rhythm(cfg["rhythm"]), Curator(r)
+    rh, cur, free = Rhythm(cfg["rhythm"]), Curator(r), FreeTime(r, cfg.get("free_time") or {})
     started = datetime.now()
     print(f"[Research] Rhythm: {rh.describe()}. Ctrl+C stops")
     state = {"day_start": None, "cycles": 0, "block_t": time.monotonic(), "block_cycles": 0, "phase": None}
@@ -217,7 +237,12 @@ def run_rhythm(r, mem, cfg):
                     mem.log("consolidated", error=str(e)[:200])
             nap(30)
             continue
-        open_day()                                                                  # EXPLORE
+        open_day()
+        if free.due(now, rh.consolidate[0]):                                        # HER FREE TIME, once a night
+            if _free_time(free, mem, now) == "stop":
+                break
+            continue
+                                                                                    # EXPLORE
         result = _research_step(r, mem, cfg)
         if result == "stop":
             break

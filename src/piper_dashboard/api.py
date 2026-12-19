@@ -2,8 +2,9 @@
 The dashboard's data: plain functions over a (read-only) MemoryStore, returning JSON-ready dicts.
 server.py maps URLs onto them; tests call them directly.
 
-Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-16
+Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
 History:
+    1.5.0  2026-12-18  Her free time: self_detail carries the choices, pause_free_time is the pause switch.
     1.4.0  2026-12-16  Notes: person_notes, add_note, memories, change_memory.
     1.3.0  2026-12-15  add_visit_summary; person_context carries the visit summaries (people.summary_days).
     1.2.0  2026-12-01  Piper herself: self_context, self_detail, delete_self_fact, retire_self_question; the
@@ -611,7 +612,30 @@ def self_detail(db_path) -> dict:
     try:
         me = SelfStore(p.db, p.lock)
         me.seed_questions(_self_bank())
-        return {"facts": me.facts(current_only=False), "questions": me.questions(), "owner": _owner()}
+        from piper_memory.free_store import FreeStore
+        free = FreeStore(p.db, p.lock).create()
+        return {"facts": me.facts(current_only=False), "questions": me.questions(), "owner": _owner(),
+                "free_time": {"paused": _free_paused(free), "choices": [{k: v for k, v in c.items() if k != "thinking"}
+                                                                         for c in free.recent(60)]}}
+    finally:
+        p.close()
+
+
+def _free_paused(free) -> bool:
+    import sqlite3
+    try:
+        return free.paused()
+    except sqlite3.OperationalError:                         # a database without research (no event log)
+        return False
+
+
+def pause_free_time(db_path, paused: bool) -> bool:
+    """Steve's switch: while paused Piper gets no free time and doesn't talk about it; nothing is erased."""
+    from piper_memory.free_store import FreeStore
+    p = _people(db_path)
+    try:
+        FreeStore(p.db, p.lock).set_paused(paused)
+        return True
     finally:
         p.close()
 

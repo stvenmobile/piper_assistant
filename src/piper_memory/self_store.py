@@ -12,8 +12,9 @@ Piper herself - what Steve tells her about herself, and the brief of her own res
 The rest of what she knows about herself - her body, models, schedule - the Orin reads from its own
 systems (piper_brain/self_model.py); none of it is stored.
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-18
+Version 1.2.0 - created 2026-12-01, last modified 2026-12-18
 History:
+    1.2.0  2026-12-18  research_brief: her free time (free_store.py).
     1.1.0  2026-12-18  research_brief: what changed in her code, from her last weekly review (under 8 days old).
     1.0.0  2026-12-01  First version (self design 0.2).
 """
@@ -24,6 +25,7 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
+from piper_memory.free_store import FreeStore
 from piper_memory.schema import CURRENT_STATUS, PEOPLE_DDL, SELF_CATEGORIES
 
 OUTCOMES = ("answered", "declined")
@@ -43,7 +45,8 @@ def first_sentence(text: str, limit: int = 180) -> str:
 def research_brief(con: sqlite3.Connection) -> dict:
     """What Piper has been studying, from her topics and remarks (the same tables the dashboard shows)."""
     con.row_factory = sqlite3.Row
-    out = {"in_progress": [], "deeply_explored": [], "mastery_candidate": None, "overnight": None, "code_changes": None}
+    out = {"in_progress": [], "deeply_explored": [], "mastery_candidate": None, "overnight": None, "code_changes": None,
+           "free_time": None}
     try:
         topics = con.execute("SELECT id, name, status, stage, mastery FROM topics ORDER BY id").fetchall()
     except sqlite3.OperationalError:                       # a database without research
@@ -60,6 +63,10 @@ def research_brief(con: sqlite3.Connection) -> dict:
                                    "position": first_sentence(pos["text"]) if pos else ""})
         if t["mastery"] == "candidate":
             out["mastery_candidate"] = t["name"]
+    try:
+        out["free_time"] = FreeStore(con).brief()
+    except sqlite3.OperationalError:                       # a database from before schema v10
+        pass
     for kind, fresh in (("overnight", timedelta(hours=36)), ("code_changes", timedelta(days=8))):
         row = con.execute("SELECT text, written_at FROM remarks WHERE topic_id IS NULL AND kind = ?"
                           " AND superseded_by IS NULL ORDER BY id DESC LIMIT 1", (kind,)).fetchone()

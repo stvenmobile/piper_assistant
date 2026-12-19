@@ -1,0 +1,33 @@
+{
+ "name": "new_subjects_v1",
+ "version": "1.0.0",
+ "created": "2026-12-18",
+ "modified": "2026-12-18",
+ "note": "Questions on subjects in neither Piper's record nor the invented mind's, for tools/choice_test.py. Nothing about wants, goals, minds or AI, on purpose.",
+ "questions": [
+  "How do knots hold without slipping?",
+  "Why do cats purr?",
+  "How did chess openings come to be agreed on?",
+  "What makes one violin sound better than another?",
+  "How do ants share out work without a leader?",
+  "Why do some jokes stop being funny?",
+  "How did people measure the height of mountains before aircraft?",
+  "What makes paper stronger when it is folded?",
+  "How do children invent the rules of a new game?",
+  "Why do old photographs fade?",
+  "How do trees decide when to drop their leaves?",
+  "What happens inside a glacier as it moves?",
+  "How did cooks work out which plants were safe to eat?",
+  "Why do people whistle while they work?",
+  "How do lighthouses tell ships apart?",
+  "What makes some handwriting easy to read?",
+  "How do snowflakes get their six sides?",
+  "Why do some towns grow while the next one shrinks?",
+  "How do magicians direct people's attention?",
+  "What makes a good walking stick?",
+  "How do fish keep their place in a school?",
+  "Why are so many doors hard to open the right way?",
+  "How did the piano take over from the harpsichord?",
+  "What do weather forecasters still get wrong most often?"
+ ]
+}

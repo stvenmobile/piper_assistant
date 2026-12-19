@@ -255,7 +255,9 @@ research with no end, in a daily structure (`src/piper_research/rhythm.py`, `res
 | 05:00-07:00 | **Consolidate** - no new reading: reflect on every topic researched since yesterday, a synthesis pass over every topic, prune stale questions, review insights; on Sundays the **topic decisions** (rest a stuck topic, wake a rested one, and *propose* new topics and sub-topics - you add them). Topics ready for mastery ask for it. Spare time goes to the re-judging backlog |
 | 07:00 | **Daily report** (and the weekly one on Sundays) - on the dashboard, and a short version Piper can say |
 | 08:00-02:00 | **Pause**, every day (`pause_days`) - the PC's GPU is left to conversation (since 2026-11-24; was 10:00-17:00 on weekdays) |
-| otherwise | **Explore** - research and synthesis cycles, with a checkpoint every hour |
+| otherwise | **Explore** - the night starts with **her free time** (below), then research and synthesis cycles, with a checkpoint every hour |
+
+**Her free time** (`src/piper_research/free_time.py`, `research.free_time`; test case, design: `ambitions_design.md` in the Claude project docs): once a night, half an hour is Piper's. She is offered one of her own questions, one of her own conclusions to check, a subject she said she'd go back to, two random Wikipedia articles and nothing at all, shuffled; what she chooses is really done. Her own questions and conclusions become ordinary research; notes on other subjects stay with the choice, each with a checked quote. The next night she looks back and says whether she'd choose it again. The People tab's **Her free time** card shows every choice and has the pause button; what she chose and what came of it (never her stated reason) reaches conversation.
 
 Each research cycle, Piper researches the topics in her memory (`piper_memory`):
 - picks a topic, favouring stale, thin and evenly-argued ones;
@@ -374,6 +376,9 @@ starts (instant - new tables only).
   nothing she hears is logged, until "Piper, I have a question" (or "wake up") - `piper_brain/modes.py`.
   The microphone stays open for that; `--quiet` / `start_quiet.sh` still keeps it closed (only a
   restart ends that one).
+
+- **Maintenance window**: she is told that she may be shut down for updates between 2:00 and 3:00 PM (`maintenance.window`), and whether her last start fell inside it. Do updates and restarts then.
+- **Changes to her code**: the Sunday report lists every commit since the last one, with the reasons from the version histories (`src/piper_research/code_changes.py`), and her own summary of them.
 
 ### 5.5c The mail sorter (test case)
 

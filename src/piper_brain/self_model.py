@@ -12,7 +12,7 @@ herself is learned by the nightly digest (piper_research/people_digest.py, self_
 Version 1.1.0 - created 2026-12-01, last modified 2026-12-18
 History:
     1.1.0  2026-12-18  The maintenance window (maintenance.window), and whether her last start fell inside it.
-                       What changed in her code, from her last weekly review.
+                       What changed in her code, from her last weekly review. Her free time: what she chose, what came of it.
     1.0.0  2026-12-01  First version (self design 0.2).
 """
 from __future__ import annotations
@@ -93,6 +93,8 @@ def self_text(mind: dict, body: str = "", models: str = "", schedule: str = "", 
     r = (mind or {}).get("research") or {}
     if r.get("code_changes"):
         lines.append(f"- What changed in your code, from your last weekly review: {r['code_changes']}")
+    if r.get("free_time"):
+        lines.append(free_time_text(r["free_time"]))
     rl = []
     for t in r.get("in_progress") or []:
         rl.append(f"  - {t['name']} ({'resting' if t['status'] == 'resting' else t['stage']})"
@@ -111,6 +113,23 @@ def self_text(mind: dict, body: str = "", models: str = "", schedule: str = "", 
     return ("\n\nABOUT YOURSELF:\n" + "\n".join(lines)
             + "\nUse this when it's relevant or someone asks. If asked something about yourself that isn't here, "
               "say you don't know yet - never invent it.")
+
+
+FREE_KINDS = {"question": "a question of your own", "conclusion": "checking a conclusion of your own", "new": "a new subject",
+              "return": "going back to a subject", "nothing": "nothing at all"}
+
+
+def free_time_text(f: dict) -> str:
+    """What she has been choosing, from the record of her choices (piper_memory/free_store.py)."""
+    last = f["last"]
+    what = "to let the time pass" if last["kind"] == "nothing" else f"{FREE_KINDS[last['kind']]}: {last['what']}"
+    counts = ", ".join(f"{FREE_KINDS[k]} {n}x" for k, n in sorted(f["counts"].items(), key=lambda x: -x[1]))
+    return (f"- YOUR FREE TIME (half an hour a night is yours, and you choose what to do with it): {last['when']} you chose {what}"
+            + ("" if what.endswith((".", "?", "!")) else ".")
+            + (f" What came of it: {last['found']}" if last["found"] and last["kind"] != "nothing" else "")
+            + (f" Your choices over {f['nights']} nights: {counts}." if f["nights"] > 1 else "")
+            + (f" You said you'd go back to: {'; '.join(f['return_to'])}." if f["return_to"] else "")
+            + " If asked what you like or want, this is what you have really chosen; don't claim more than it shows.")
 
 
 class SelfModel:
