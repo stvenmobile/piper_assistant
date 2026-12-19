@@ -3,3 +3,7 @@ pytest>=8.0
 pyyaml>=6.0
 python-dotenv>=1.0
 langchain-core>=0.3.0
+langchain-ollama>=0.2.0
+langgraph>=0.2.0
+numpy>=1.26
+pyserial>=3.5
