@@ -81,10 +81,20 @@ def no_profiles(tmp_path, monkeypatch):
     monkeypatch.setattr(mp, "PROFILES_DIR", tmp_path)
 
 
+ASK = "Piper, what time is it?"
+
+
+def spoken_to(skill, text=ASK):
+    """A stranger speaks to her (since 1.5.0 the only way a meeting starts). The name, or None."""
+    ok, name = skill.gate(text)
+    assert not ok
+    return name
+
+
 def test_meets_a_stranger_and_learns_their_face():
     v = FakeVision()
     skill, said = run(v, ["I'm Steve", "Yes"])
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert v.enrolled == [("Steve", 1)]
     assert "name" in said[0] and "Steve?" in said[1] and "remember you" in said[-1]
 
@@ -92,21 +102,21 @@ def test_meets_a_stranger_and_learns_their_face():
 def test_keeps_asking_until_it_gets_a_name():
     v = FakeVision()
     skill, said = run(v, ["What's the weather?", "Tell me a joke", "Anna", "Yes"])
-    assert skill.on_idle() == "Anna"
-    assert sum("first I need" in s or "need your name" in s for s in said) == 2
+    assert spoken_to(skill) == "Anna"
+    assert sum("first I need" in s or "need your name" in s for s in said) == 3
 
 
 def test_a_correction_replaces_the_misheard_name():
     v = FakeVision()
     skill, said = run(v, ["Steve", "No, it's Stephen", "Yes"])
-    assert skill.on_idle() == "Stephen"
+    assert spoken_to(skill) == "Stephen"
     assert v.enrolled == [("Stephen", 1)]
 
 
 def test_refusal_suggests_goodbye_and_goodbye_ends_it():
     v = FakeVision()
     skill, said = run(v, ["No", "Goodbye"])
-    assert skill.on_idle() is None
+    assert spoken_to(skill) is None
     assert any("say goodbye" in s for s in said)
     assert v.enrolled == []
     said.clear()
@@ -118,7 +128,7 @@ def test_refusal_suggests_goodbye_and_goodbye_ends_it():
 def test_silence_stops_the_asking_until_they_speak():
     v = FakeVision()
     skill, said = run(v, [])
-    assert skill.on_idle() is None
+    assert spoken_to(skill) is None
     n = len(said)
     assert skill.on_idle() is None and len(said) == n       # doesn't nag
     skill.ctx.hear = lambda: "Yes"
@@ -232,13 +242,13 @@ def test_person_leaving_ends_the_meeting_quietly():
     v = FakeVision()
     skill, said = run(v, [])
     skill.ctx.hear = lambda: (v.p.update(present=False), "")[1]
-    assert skill.on_idle() is None and len(said) == 1
+    assert spoken_to(skill) is None and len(said) == 1
 
 
 def test_enrol_retries_then_carries_on_with_just_the_name():
     v = FakeVision(enroll="no good look")
     skill, said = run(v, ["Steve", "Yes"])
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert len(v.enrolled) == 2 and "that's okay" in said[-1]
 
 
@@ -272,7 +282,7 @@ def test_stops_asking_when_vision_recognises_them_midway():
         return replies.pop(0) if replies else ""
     skill, said = run(v, [])
     skill.ctx.hear = hear
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert "it's you, Steve" in said[-1] or "There you are, Steve" in said[-1]
     assert v.enrolled == []
     assert skill.on_idle() is None                          # greeted: not again this visit
@@ -288,7 +298,7 @@ def test_recognised_during_the_name_check():
         return replies.pop(0)
     skill, said = run(v, [])
     skill.ctx.hear = hear
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert v.enrolled == [] and "Steve" in said[-1] and "Did I get that right" not in said[-1]
 
 
@@ -305,7 +315,7 @@ def test_you_already_know_me_looks_again():
         return real_who()
     v.who = who
     skill.ctx.hear = lambda: "You already recognized me."
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert v.enrolled == []
 
 
@@ -313,6 +323,68 @@ def test_you_already_know_me_when_she_still_cant_tell():
     v = FakeVision()
     skill, said = run(v, ["You already know me", "Steve", "Yes"])
     skill.LOOK_AGAIN_S = 0.0
-    assert skill.on_idle() == "Steve"
+    assert spoken_to(skill) == "Steve"
     assert any("can't place your face" in s for s in said)
     assert v.enrolled == [("Steve", 1)]
+
+
+# --- 1.5.0 (2026-12-19): no name asked unless she is spoken to -------------------------------------
+
+def test_a_stranger_in_view_gets_no_comment():
+    """Seen 2026-12-19: walking in and out of view, she kept asking Steve his name."""
+    v = FakeVision()
+    skill, said = run(v, ["Steve", "Yes"])
+    for track in (1, 1, 2, 3):                              # in and out of view, new tracks
+        v.p["track"] = track
+        assert skill.on_idle() is None
+    assert said == [] and v.enrolled == []
+
+
+@pytest.mark.parametrize("text", ["yeah, I'll grab it", "okay sounds good", "hello", "I think it's in the car"])
+def test_overheard_talk_from_a_stranger_starts_no_meeting(text):
+    v = FakeVision()
+    skill, said = run(v, ["Steve", "Yes"])
+    assert skill.gate(text) == (False, None)
+    assert said == [] and v.enrolled == []
+
+
+def test_an_introduction_counts_as_speaking_to_her():
+    v = FakeVision()
+    skill, said = run(v, ["Yes"])
+    assert spoken_to(skill, "My name is Bob") == "Bob"
+    assert v.enrolled == [("Bob", 1)]
+
+
+def test_back_in_view_she_looks_again_before_asking():
+    """A known face just back in view is often voted a stranger before vision gets a clear look."""
+    v = FakeVision(who="Steve")
+    skill, said = run(v, [])
+    assert skill.gate("What's the weather?") == (True, "Steve")
+    v.p.update(track=2, who="")                             # back in view: new track, voted a stranger
+    skill.LOOK_AGAIN_S = 1.0
+    calls = []
+    real_who = v.who
+    def who():
+        calls.append(1)
+        if len(calls) > 3:                                  # ... then a clear look
+            v.p["who"] = "Steve"
+        return real_who()
+    v.who = who
+    assert skill.gate("And tomorrow?") == (True, "Steve")
+    assert said == [] and v.enrolled == []
+    assert skill.on_idle() is None                          # same visit: no welcome either
+
+
+def test_back_in_view_but_really_someone_else():
+    v = FakeVision(who="Steve")
+    skill, said = run(v, ["Anna", "Yes"])
+    assert skill.gate("What's the weather?") == (True, "Steve")
+    v.p.update(track=2, who="")
+    skill.LOOK_AGAIN_S = 0.0                                # vision still doesn't know them
+    assert spoken_to(skill, "What time is it?") == "Anna"
+    assert v.enrolled == [("Anna", 2)]
+
+
+def test_introduces_self():
+    assert mp.introduces_self("My name is Bob") and mp.introduces_self("I'm Anna") and mp.introduces_self("call me Al")
+    assert not mp.introduces_self("I'm fine") and not mp.introduces_self("yeah I'll grab it") and not mp.introduces_self("")

@@ -433,7 +433,8 @@ def test_welcome_back_with_her_question_and_new_people_get_the_first_one(tmp_pat
     replies[:] = ["Anna", "yes", "drawing"]
     ctx.vision.p.update(who="", track=2)
     m2 = mp.MeetPerson(ctx, get_to_know=GetToKnow(ctx, FakePeople()))
-    assert m2.on_idle() == "Anna"
+    assert m2.on_idle() is None and said == []                # since 1.5.0: only once spoken to
+    assert m2.gate("Piper, what time is it?") == (False, "Anna")
     assert "Got it. I'll remember you, Anna." in said and said[-2] == "What do you like to do for fun?"
 
 

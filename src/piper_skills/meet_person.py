@@ -1,8 +1,11 @@
 """
 Meet a person: Piper only helps people she knows by name.
 
-  * A stranger in view gets asked their name - straight away, no wake word needed. Until Piper
-    has it she keeps asking, and answers nothing else ("first I need to know who you are").
+  * She never asks anyone's name unprompted: people (Steve too) can come and go from view without a
+    word from her. Only someone she doesn't recognise who speaks to her - a question, a request, her
+    name, or an introduction - is asked who they are. Until she has the name she answers nothing else
+    ("first I need to know who you are"). If she recognised someone in the last GRACE_S seconds, she
+    looks again (up to LOOK_AGAIN_S) before asking - vision is often unsure of a face just back in view.
   * She checks she heard it right ("Steve - did I get that right?"; a correction or a spelling
     works too), then asks them to look at her while vision stores a few looks at their face.
   * Someone who won't say is told they can say goodbye; after "goodbye" she leaves them be
@@ -22,8 +25,14 @@ Meet a person: Piper only helps people she knows by name.
     a request, or her name) and she needs to know who is asking - never just because she heard
     talking. Someone she recognised in the last GRACE_S seconds is taken to be still the one asking.
 
-Version 1.4.0 - created before 2026-11-24 (see git history), last modified 2026-12-12
+Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-19
 History:
+    1.5.0  2026-12-19  No name asked unless she is spoken to (Steve's decision): on_idle() no longer starts a
+                       meeting for a stranger in view - it only logs them, once per track. gate() starts one
+                       only when the stranger addressed her (is_addressed) or introduced themselves, and first
+                       looks again if she recognised someone in the last GRACE_S seconds. Seen 2026-12-19:
+                       walking in and out of view, a new track was often voted "stranger" before vision got a
+                       clear look, and she asked Steve his name.
     1.4.0  2026-12-12  Her own words: every social line goes through ctx.compose (the old line is the
                        fallback). Out of view: no more "I can hear you, but I can't see you" for talk that
                        wasn't addressed to her (is_addressed); she asks to see them only when they asked her
@@ -181,6 +190,12 @@ def is_addressed(text: str) -> bool:
     return bool(_ADDRESSED_START.match(_FILLER.sub("", raw)))
 
 
+def introduces_self(text: str) -> bool:
+    """ "My name is Bob", "I'm Anna", "call me Al" - an introduction counts as speaking to her."""
+    m = _INTRO.search(_clean(text or ""))
+    return bool(m) and m.group(2) not in NOT_NAMES
+
+
 def is_who_am_i(text: str) -> bool:
     return _has(_clean(text), ("who am i", "do you know me", "do you know who i am", "what's my name", "whats my name"))
 
@@ -211,6 +226,7 @@ class MeetPerson:
         self.required = required
         self.dismissed: set = set()      # tracks that said goodbye (or asked to be forgotten)
         self.quiet: set = set()          # tracks that never answered - wait until they speak
+        self.noted: set = set()          # stranger tracks already logged (she says nothing to them)
         self.greeted_track = None        # the visit (track) Piper has already greeted / met
         self.last_seen: tuple[str, float] | None = None   # (name, time.monotonic()) of the last known face
 
@@ -276,9 +292,11 @@ class MeetPerson:
                           f"Good to see you again, {who}. How can I help?",
                       ]), "warm", user=who, must_include=who)
             return who
-        if track in self.dismissed or track in self.quiet:
-            return None
-        return self._finish(track, self.meet(track))
+        # a face she doesn't know: nothing to say until they speak to her (gate() handles that)
+        if track not in self.noted:
+            self.noted.add(track)
+            self.ctx.log("PERSON", "Unrecognised face in view - waiting until spoken to", f"track {track}")
+        return None
 
     # --- called before Piper answers anything ------------------------------------------------------
     def gate(self, text: str) -> tuple[bool, str | None]:
@@ -310,6 +328,13 @@ class MeetPerson:
             self._seen(p["who"])
             return True, p["who"]
         track = p["track"]
+        if not (is_addressed(text) or introduces_self(text)):     # overheard talk: not for her
+            self.ctx.log("PERSON", "Heard talk from an unrecognised face - not for me", text[:80])
+            return False, None
+        if self._recently_seen() and (known := self._look_again(track)):   # just back in view: look again
+            self.greeted_track = track
+            self._seen(known)
+            return True, known
         if track in self.dismissed and not extract_name(text):
             self._say("Someone you don't know, who earlier didn't want to give you their name, asked you "
                       "something. Tell them kindly that you only help people you know.",

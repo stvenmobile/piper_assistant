@@ -498,7 +498,7 @@ Recognition stays on the Jetson: face prints are stored locally in `faces/` (git
 
 **Meeting people** (`src/piper_skills/meet_person.py`): Piper only helps people she knows by name.
 
-- A stranger in view is asked their name straight away; no wake word is needed. Until she has it, she answers nothing else ("first I need to know who you are").
+- She never asks a name unprompted: anyone, known or not, can come and go from view without a word from her. Someone she doesn't recognise who speaks to her (a question, a request, her name, or "my name is ...") is asked who they are; until she has the name, she answers nothing else ("first I need to know who you are"). If she recognised someone in the last 20 s, she looks again before asking.
 - She checks the name ("Steve? Did I get that right?"). A correction ("no, it's Stephen") or a spelling ("S-T-E-V-E") also works.
 - She then asks them to look at her while vision stores five looks at their face. She also starts a profile for them in `profiles/<name>.md`.
 - Someone who won't say is told they can say goodbye. After "goodbye" she leaves them alone until they walk away and come back.
