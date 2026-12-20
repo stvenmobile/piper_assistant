@@ -10,8 +10,10 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
 
-Version 1.10.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.11.0 - created before 2026-11-24 (see git history), last modified 2026-12-19
 History:
+    1.11.0 2026-12-19  Start-up logs which code is running: the git commit (piper_brain/version.py), printed and
+                       written to the journal, in quiet mode too.
     1.10.0 2026-12-16  "Remember ...", "forget that", "that's wrong, it's ..." change her memory at once
                        (piper_skills/remember.py).
     1.9.0  2026-12-16  More tool skills: "anything new in my repos?" (piper_skills/repos.py, through Quantum tools) and
@@ -94,6 +96,7 @@ from piper_brain.quantum_client import QuantumClient
 from piper_brain.vault_client import VaultClient
 from piper_brain.modes import is_go_quiet, is_return
 from piper_brain.self_model import SelfModel
+from piper_brain.version import describe as code_version
 from piper_brain.visit_summarizer import chat_llm, finish_visit
 from piper_calendar import CalendarFeed, Reminders
 from piper_head.client import HeadClient
@@ -169,7 +172,9 @@ def run_quiet():
     expression.assistant("IDLE")
     expression.start()
     print("--- Piper Assistant: QUIET mode (not listening, not speaking) ---")
-    journal.log("SYSTEM", "Piper started in quiet mode.", "Microphone closed; no speech.")
+    version = code_version()
+    print(f"[Version] {version}")
+    journal.log("SYSTEM", "Piper started in quiet mode.", f"Microphone closed; no speech. Code: {version}")
     threading.Thread(target=keyboard_monitor, args=(journal,), daemon=True).start()
     try:
         while running:
@@ -186,6 +191,8 @@ def main():
         run_quiet()
         return
     print("--- Starting Piper Assistant ---")
+    version = code_version()
+    print(f"[Version] {version}")
     speaker = make_speaker()
 
     def talk(state: AgentState, text: str, mood: str = "neutral"):
@@ -203,6 +210,7 @@ def main():
     # her own lines need the chat model: not while research has the GPU (a held research has let go of it)
     supervisor.compose_ready = lambda: research.held or not research.active()
     journal = ActivityJournal()
+    journal.log("SYSTEM", "Piper started.", f"Code: {version}")
 
     state: AgentState = create_initial_state()
     set_status(state, "IDLE")

@@ -5,6 +5,11 @@
 #   ./start_piper.sh --quiet    do not disturb: Piper doesn't listen or speak (research, vision and
 #                               the head still run) - same as ./start_quiet.sh
 #   ./start_piper.sh --verbose  also log what the listener dropped as noise (or -v)
+#
+# Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-19
+# History:
+#   1.1.0  2026-12-19  Prints which code is running ([Version], the git commit) right after the banner.
+#   1.0.0  -           earlier work, unversioned (git history)
 # ==============================================================================
 set -eo pipefail
 
@@ -12,6 +17,7 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_PATH="${PROJECT_ROOT}/.venv"
 
 echo "=== Starting Piper Voice Assistant ==="
+echo "[Version] $(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from piper_brain.version import describe; print(describe())' "${PROJECT_ROOT}/src" 2>/dev/null || echo "unknown")"
 
 # 1. Python virtual environment
 if [[ ! -d "${VENV_PATH}" ]]; then

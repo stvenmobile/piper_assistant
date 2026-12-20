@@ -1,5 +1,10 @@
 """
 Kokoro GPU Speaker for Piper Assistant.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-19
+History:
+    1.1.0  2026-12-19  KPipeline gets repo_id="hexgrad/Kokoro-82M" explicitly (no "Defaulting repo_id" warning at start-up).
+    1.0.0  -           earlier work, unversioned (git history)
 """
 
 import os
@@ -30,7 +35,7 @@ class KokoroSpeaker:
         self.volume = max(0.0, min(audio_cfg.get("volume", 0.45), 1.0))
         
         print(f"[KokoroSpeaker] Initializing KPipeline on GPU (voice: {self.voice})...")
-        self.pipeline = KPipeline(lang_code="a", device="cuda")
+        self.pipeline = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M", device="cuda")
         
         self.device_index = self._resolve_usb_device()
         self.out_channels = channels_of(self.device_index, "output")   # SP-200: 2
