@@ -11,15 +11,16 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
                                left over goes to the re-judging backlog
     07:00         REPORT       the daily report (and the weekly one on the weekly day)
     08:00-02:00   PAUSE        the PC's GPU is left to conversation - every day (pause_days)
-    otherwise     EXPLORE      the night starts with her FREE TIME (free_time.py: half an hour, her choice); then
+    otherwise     EXPLORE      the night starts with her FREE TIME (free_time.py: an hour, her choice); then
                                research and synthesis cycles (synthesis.py decides which), with a
                                CHECKPOINT every hour: topic stages updated, logged
 
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.5.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
+Version 1.5.1 - created before 2026-11-24 (see git history), last modified 2026-12-23
 History:
+    1.5.1  2026-12-23  Docstring: free time is an hour.
     1.5.0  2026-12-18  The daily report shows her free time: what she chose, what she found, what she said looking back.
     1.4.0  2026-12-18  The weekly report lists every change made to her code since the last one (code_changes.py), with her own
                        summary of what it means for her; the spoken version is kept as the remark "code_changes".

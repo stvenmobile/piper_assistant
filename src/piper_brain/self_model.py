@@ -9,8 +9,11 @@ Piper's picture of herself, for the conversation prompt ("ABOUT YOURSELF").
 Nothing here is stored: it is read fresh (the source is always the truth). What Steve tells her about
 herself is learned by the nightly digest (piper_research/people_digest.py, self_store.py).
 
-Version 1.1.0 - created 2026-12-01, last modified 2026-12-18
+Version 1.2.1 - created 2026-12-01, last modified 2026-12-23
 History:
+    1.2.1  2026-12-23  Free time is an hour a night (was half an hour).
+    1.2.0  2026-12-19  What she has changed her mind about: her conclusions that later evidence weakened or dropped
+                       (research brief's changed_mind), so "have you changed your mind?" gets a true answer.
     1.1.0  2026-12-18  The maintenance window (maintenance.window), and whether her last start fell inside it.
                        What changed in her code, from her last weekly review. Her free time: what she chose, what came of it.
     1.0.0  2026-12-01  First version (self design 0.2).
@@ -101,6 +104,8 @@ def self_text(mind: dict, body: str = "", models: str = "", schedule: str = "", 
                   + (f": {t['position']}" if t.get("position") else ""))
     if r.get("deeply_explored"):
         rl.append("  - Deeply explored (mastered): " + "; ".join(r["deeply_explored"]))
+    if r.get("changed_mind"):
+        rl.append(changed_mind_text(r["changed_mind"]))
     if r.get("mastery_candidate"):
         rl.append(f"  - You have asked for mastery of: {r['mastery_candidate']} (waiting for your household to confirm)")
     if r.get("overnight"):
@@ -115,6 +120,15 @@ def self_text(mind: dict, body: str = "", models: str = "", schedule: str = "", 
               "say you don't know yet - never invent it.")
 
 
+def changed_mind_text(c: dict) -> str:
+    """Her own conclusions that later evidence weakened or dropped - true answers to "have you changed your mind?"."""
+    recent = "; ".join(f'"{x["statement"]}"' + (f" ({x['topic']}, {'dropped' if x['status'] == 'dropped' else 'weakened'})"
+                                                 if x.get("topic") else "") for x in c.get("recent") or [])
+    n = c["count"]
+    return (f"  - You have changed your mind: later evidence weakened or overturned {n} of your own conclusion{'s' if n != 1 else ''}"
+            + (f". Most recently: {recent}" if recent else "") + ".")
+
+
 FREE_KINDS = {"question": "a question of your own", "conclusion": "checking a conclusion of your own", "new": "a new subject",
               "return": "going back to a subject", "nothing": "nothing at all"}
 
@@ -124,7 +138,7 @@ def free_time_text(f: dict) -> str:
     last = f["last"]
     what = "to let the time pass" if last["kind"] == "nothing" else f"{FREE_KINDS[last['kind']]}: {last['what']}"
     counts = ", ".join(f"{FREE_KINDS[k]} {n}x" for k, n in sorted(f["counts"].items(), key=lambda x: -x[1]))
-    return (f"- YOUR FREE TIME (half an hour a night is yours, and you choose what to do with it): {last['when']} you chose {what}"
+    return (f"- YOUR FREE TIME (an hour a night is yours, and you choose what to do with it): {last['when']} you chose {what}"
             + ("" if what.endswith((".", "?", "!")) else ".")
             + (f" What came of it: {last['found']}" if last["found"] and last["kind"] != "nothing" else "")
             + (f" Your choices over {f['nights']} nights: {counts}." if f["nights"] > 1 else "")

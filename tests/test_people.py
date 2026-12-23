@@ -15,7 +15,7 @@ from piper_brain.conversation_log import ConversationLog
 from piper_brain.people_client import PeopleClient
 from piper_memory.people import People, load_bank
 from piper_research.llm import LLMError
-from piper_research.people_digest import PeopleDigest, allowed
+from piper_research.people_digest import PeopleDigest, allowed, grounded
 from piper_skills import Context
 from piper_skills.get_to_know import GetToKnow, classify
 
@@ -197,7 +197,7 @@ def test_the_digest_confirms_and_updates_known_facts(people):
     people.add_conversation(visit(start=100), BANK)
     known = people.add_fact("Steve", "builds robots", "hobbies")
     old = people.add_fact("Steve", "is building a rover", "work_and_projects")
-    people.add_conversation(visit(start=900), BANK)
+    people.add_conversation(visit(start=900, lines=("I still build robots", "Now I'm building a robot head")), BANK)
     people.mark_digested(1)
     llm = FakeLLM([{"facts": [{"person": "steve", "text": "builds robots", "category": "hobbies", "same_as": known},
                               {"person": "Steve", "text": "is building a robot head", "category": "work_and_projects",
@@ -461,3 +461,49 @@ def test_what_do_you_know_about_me_and_forget_me_forgets_knowledge_too(tmp_path,
     assert P.forgot == ["Steve"] and ctx.vision.forgotten == ["Steve"] and "what I knew about you" in said[-1]
     assert mp.describe("Bo", {}) == "Not much yet, Bo. We're still getting to know each other."
     assert mp.describe("Bo", {"facts": ["plays chess", "is 12"]}) == "A little so far: plays chess, and is 12."
+
+
+# ---- 1.4.0 (2026-12-19): facts only from the person's own words ------------------------------------------
+def test_a_fact_from_pipers_own_lines_or_invented_is_dropped(people):
+    """2026-12-19: her own words and an invented year were stored as things Steve had said."""
+    conv = visit(lines=("I build robots", "Yes, that sounds right"))
+    conv["turns"][1]["text"] = "I hope to become a more intuitive household assistant."       # Piper's line
+    people.add_conversation(conv, BANK)
+    llm = FakeLLM([
+        {"facts": [{"person": "Steve", "text": "hopes Piper becomes a more intuitive household assistant", "category": "plans"},
+                   {"person": "Steve", "text": "is 75", "category": "age"},
+                   {"person": "Steve", "text": "builds robots", "category": "hobbies"}]},
+        {"portrait": "Steve builds robots."},
+        {"summary": "Steve said he builds robots.", "piper_said": "", "open": []}])
+    res = PeopleDigest(people, llm).run()
+    assert res["dropped"] == 2 and [f["text"] for f in people.facts("Steve")] == ["builds robots"]
+    assert people.conversations()[0]["digest"]["why_dropped"] == {"not said": 2}
+
+
+@pytest.mark.parametrize("fact, said, ok", [
+    ("builds robots", "I build robots", True),
+    ("radical pairs", "What is a radical pair?", True),
+    ("is 75", "I'm 57", False),
+    ("is 12", "I am 12", True),
+    ("you live in Charlotte, North Carolina", "I live in Charlotte, North Carolina.", True),
+    ("you hope to become a more intuitive and helpful household assistant", "I just hope you'll be a helpful assistant.", False),
+    ("you were first switched on in 2023", "", False),
+    ("you were built by Steve to learn more about artificial intelligence", "to learn more about artificial intelligence.", True),
+])
+def test_grounded(fact, said, ok):
+    assert grounded(fact, said) == ok
+
+
+def test_a_pleasantry_is_not_recorded_as_the_answer():
+    """2026-12-19: "Good to see you also." was recorded as the answer to "Which room am I in?"."""
+    g, said, noted = skill(["Good to see you also."])
+    res = g.ask("Steve")
+    assert res["outcome"] == "unclear" and g.people.recorded == [] and len(said) == 1     # asked, then let go
+    assert noted == [res] and g.due("Steve") is None                                    # not again today
+
+
+@pytest.mark.parametrize("text, kind", [("Good to see you also.", "unclear"), ("I don't need anything right now.", "unclear"),
+                                        ("Thanks!", "unclear"), ("Hi Piper", "unclear"), ("I build robots", "answered"),
+                                        ("Okay, I live in Charlotte", "answered"), ("no", "declined"), ("not now", "declined")])
+def test_classify_pleasantries(text, kind):
+    assert classify(text) == kind

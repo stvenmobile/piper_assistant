@@ -13,6 +13,10 @@ declines in a row double the wait) and which one (the starter set, people_questi
 already answered or declined). This skill also remembers locally, so a piper-mind restart can't make
 her ask twice in a day.
 
+A reply that isn't an answer at all - a pleasantry or something meant for another moment ("good to see you
+too", "I don't need anything right now") - is "unclear": nothing is recorded, so the question stays and can
+be asked on another visit, and she lets it go without comment.
+
 Declining is easy: silence, "not now", "skip", "I'd rather not" - she says "No problem" and moves on.
 Answering with a question or a request ("what's the weather?") counts as declining too, and the
 request is handed back (`pending`) for Piper to answer as usual. Goodbye ends it.
@@ -27,8 +31,11 @@ follow-ups too.
 A question may be about Piper herself (q["about"] == "self": only for Steve, alternating with his own,
 one a day - piper-mind decides); she thanks him differently and it is recorded as hers.
 
-Version 1.3.0 - created 2026-12-01, last modified 2026-12-12
+Version 1.4.0 - created 2026-12-01, last modified 2026-12-19
 History:
+    1.4.0  2026-12-19  "Unclear": a pleasantry instead of an answer is no longer recorded as the answer (it stays
+                       unasked). Seen 2026-12-19: "Which room am I in?" was recorded as answered with "Good to see you
+                       also.", "Why did you call me Piper?" with "I don't need anything right now."
     1.3.0  2026-12-12  Follow-up questions: 1 to 4 (random) after a real answer, so it is a short conversation,
                        not always one question and one thank-you. No follow-ups when the model can't word them.
     1.2.0  2026-12-12  Her own words (ctx.compose): the question in her phrasing (same meaning), a thank-you that
@@ -60,15 +67,31 @@ def _clean(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9'\s]", " ", (text or "").lower()).split())   # digits: "12" is an answer
 
 
+# replies that aren't answers to anything she asked: greetings, thanks, "I don't need anything" (said as she spoke)
+PLEASANTRIES = re.compile(
+    r"\b(?:(?:it's |its )?(?:good|nice|great) to see you(?: too| also| again)?|good (?:morning|afternoon|evening)|"
+    r"how are you(?: doing)?|i'm (?:good|fine|ok|okay)|im (?:good|fine|ok|okay)|thank you|thanks|"
+    r"i don't need anything(?: right now| now)?|i dont need anything(?: right now| now)?|nothing right now|"
+    r"not right now|hello|hi|hey|ok|okay|yeah|yes|sure|well|oh|um|uh|piper|you too|me too|also|again)\b")
+
+
+def is_pleasantry(answer: str) -> bool:
+    """Nothing but greetings, thanks or "I don't need anything" - not an answer to her question."""
+    t = _clean(answer)
+    return bool(t) and not PLEASANTRIES.sub(" ", t).strip()
+
+
 # to a follow-up ("do you build them yourself?") these are answers, not declines
 FOLLOWUP_ANSWERS = ("no", "nope", "nah", "not really", "i don't know", "i dont know", "dunno", "no comment")
 
 
 def classify(answer: str, followup: bool = False) -> str:
-    """answered | declined | request | goodbye"""
+    """answered | declined | request | goodbye | unclear"""
     t = _clean(answer)
     if not t:
         return "declined"
+    if not followup and t not in ("no", "nope", "nah") and is_pleasantry(answer):
+        return "unclear"
     if any(re.search(r"\b" + re.escape(g) + r"\b", t) for g in GOODBYE) and len(t.split()) <= 4:
         return "goodbye"
     if followup and t in FOLLOWUP_ANSWERS:
@@ -122,6 +145,12 @@ class GetToKnow:
             q["text"], user=name), "curious")
         answer = self.ctx.hear() or ""
         kind = classify(answer)
+        if kind == "unclear":                        # not an answer: nothing recorded, the question stays for later
+            self.ctx.log("PERSON", f"Asked {name}: {q['text']}", f"unclear (not recorded): {answer[:80]}")
+            self.last = {"person": name, "id": q["id"], "text": q["text"], "answer": "", "outcome": "unclear",
+                         "about": about, "followups": [], "goodbye": False}
+            self.on_asked(self.last)
+            return self.last
         outcome = "answered" if kind == "answered" else "declined"
         follow = []                                  # [(her follow-up question, their answer)]
         if kind == "answered":

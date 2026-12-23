@@ -870,7 +870,7 @@ function freePanel(f) {
   const link = n => /^https?:/.test(n.url) ? `<a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>` : esc(n.title);
   const n = {}; f.choices.forEach(c => n[c.kind] = (n[c.kind] || 0) + 1);
   return `<div class="panel"><h2>Her free time</h2>
-    <p class="muted" style="margin:0 0 8px">Half an hour a night is hers. She chooses, it is really done, and the next night she looks back.
+    <p class="muted" style="margin:0 0 8px">An hour a night is hers. She chooses, it is really done, and the next night she looks back.
       Paused, she gets none and doesn't talk about it; nothing is erased.
       <button id="freePause" data-do="${f.paused ? "resume" : "pause"}">${f.paused ? "Resume" : "Pause"}</button></p>
     ${f.choices.length ? `<p>${Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="chip">${esc(FKIND[k] || k)} ${v}</span>`).join(" ")}</p>`

@@ -7,13 +7,17 @@ Piper herself - what Steve tells her about herself, and the brief of her own res
     me.facts()  me.add_fact(...)  me.confirm_fact(id)  me.delete_fact(id)
     me.context()                                for conversation: her facts, her research brief, her life
     research_brief(con)                         topics in progress (with her position), deeply explored,
-                                                the mastery candidate, last night in a sentence
+                                                the mastery candidate, last night in a sentence, and the
+                                                conclusions of hers that later evidence weakened (changed_mind)
 
 The rest of what she knows about herself - her body, models, schedule - the Orin reads from its own
 systems (piper_brain/self_model.py); none of it is stored.
 
-Version 1.2.0 - created 2026-12-01, last modified 2026-12-18
+Version 1.3.0 - created 2026-12-01, last modified 2026-12-19
 History:
+    1.3.0  2026-12-19  research_brief: changed_mind - how many of her insights later evidence weakened or dropped, and
+                       the two most recent. Seen 2026-12-18: asked what she had changed her mind about, she said
+                       "nothing yet", with 21 weakened insights in her database.
     1.2.0  2026-12-18  research_brief: her free time (free_store.py).
     1.1.0  2026-12-18  research_brief: what changed in her code, from her last weekly review (under 8 days old).
     1.0.0  2026-12-01  First version (self design 0.2).
@@ -46,7 +50,7 @@ def research_brief(con: sqlite3.Connection) -> dict:
     """What Piper has been studying, from her topics and remarks (the same tables the dashboard shows)."""
     con.row_factory = sqlite3.Row
     out = {"in_progress": [], "deeply_explored": [], "mastery_candidate": None, "overnight": None, "code_changes": None,
-           "free_time": None}
+           "free_time": None, "changed_mind": None}
     try:
         topics = con.execute("SELECT id, name, status, stage, mastery FROM topics ORDER BY id").fetchall()
     except sqlite3.OperationalError:                       # a database without research
@@ -63,6 +67,7 @@ def research_brief(con: sqlite3.Connection) -> dict:
                                    "position": first_sentence(pos["text"]) if pos else ""})
         if t["mastery"] == "candidate":
             out["mastery_candidate"] = t["name"]
+    out["changed_mind"] = changed_mind(con)
     try:
         out["free_time"] = FreeStore(con).brief()
     except sqlite3.OperationalError:                       # a database from before schema v10
@@ -78,6 +83,22 @@ def research_brief(con: sqlite3.Connection) -> dict:
             if age < fresh:
                 out[kind] = first_sentence(row["text"], 300) if kind == "overnight" else " ".join(row["text"].split())[:320]
     return out
+
+
+def changed_mind(con: sqlite3.Connection, recent: int = 2) -> dict | None:
+    """Her conclusions that later evidence weakened or dropped: how many, and the most recent (with their topic).
+    None when there are none."""
+    try:
+        n = con.execute("SELECT COUNT(*) FROM insights WHERE status IN ('weakened', 'dropped')").fetchone()[0]
+        if not n:
+            return None
+        rows = con.execute("SELECT i.statement, i.status, t.name AS topic FROM insights i LEFT JOIN topics t ON t.id = i.topic_id"
+                           " WHERE i.status IN ('weakened', 'dropped') ORDER BY i.updated_at DESC, i.id DESC LIMIT ?",
+                           (recent,)).fetchall()
+    except sqlite3.OperationalError:                       # a database without research
+        return None
+    return {"count": n, "recent": [{"statement": first_sentence(r["statement"], 160), "status": r["status"],
+                                    "topic": r["topic"] or ""} for r in rows]}
 
 
 class SelfStore:

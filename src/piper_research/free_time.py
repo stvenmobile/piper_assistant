@@ -1,5 +1,5 @@
 """
-Piper's free time: half an hour a night that is hers (ambitions design 0.3).
+Piper's free time: an hour a night that is hers (research.free_time.minutes; ambitions design 0.3).
 
     free = FreeTime(researcher, cfg)
     free.due(now)          is it time? (once a night, before consolidation, unless Steve has paused it)
@@ -15,8 +15,9 @@ Piper's free time: half an hour a night that is hers (ambitions design 0.3).
 
 Interrupted by a stop, the same night's choice is taken up again after the restart.
 
-Version 1.0.0 - created 2026-12-18, last modified 2026-12-18
+Version 1.0.1 - created 2026-12-18, last modified 2026-12-23
 History:
+    1.0.1  2026-12-23  An hour a night, up to 8 questions (config.yaml research.free_time; Steve). Text only here.
     1.0.0  2026-12-18  First version.
 """
 from __future__ import annotations

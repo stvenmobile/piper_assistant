@@ -9,11 +9,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from piper_brain.modes import is_go_quiet, is_return
-from piper_brain.self_model import maintenance_text, self_text
+from piper_brain.self_model import changed_mind_text, maintenance_text, self_text
 from piper_dashboard.api import pick_question
 from piper_memory import MemoryStore
 from piper_memory.people import People
-from piper_memory.self_store import SelfStore, first_sentence, research_brief
+from piper_memory.self_store import SelfStore, changed_mind, first_sentence, research_brief
 from piper_research.people_digest import PeopleDigest
 
 BANK = [{"key": "fun", "text": "What do you like to do for fun?"}, {"key": "age", "text": "How old are you?"}]
@@ -160,3 +160,41 @@ def test_maintenance_window_is_told_truthfully():
 def test_first_sentence():
     assert first_sentence("One. Two.") == "One." and first_sentence("no stop") == "no stop"
     assert first_sentence("x " * 200, limit=20).endswith("...")
+
+
+# ---- 2026-12-19: facts about her only from Steve's words; what she has changed her mind about ---------------
+def test_her_own_words_never_become_facts_about_her(stores):
+    p, me = stores
+    p.add_conversation({"started_at": 100, "ended_at": 200, "turns": [
+        {"who": "Piper", "role": "piper", "text": "I hope to become a more intuitive and helpful household assistant.", "t": 100},
+        {"who": "Steve", "role": "person", "text": "Sure. You live in Charlotte.", "t": 110}]})
+    llm = FakeLLM([{"facts": []},
+                   {"facts": [{"text": "you hope to become a more intuitive and helpful household assistant", "category": "hopes"},
+                              {"text": "you were first switched on in 2023", "category": "history"},
+                              {"text": "you live in Charlotte", "category": "place"}]}])
+    res = PeopleDigest(p, llm, owner="Steve").run()
+    assert res["self_facts"] == 1 and {f["text"] for f in me.facts()} == {"you live in Charlotte"}
+    assert 'Lines marked "Piper"' in llm.prompts[1][0]
+
+
+def _insight(mem, iid, statement, status, updated, topic=1):
+    mem.db.execute("INSERT INTO insights (id, topic_id, statement, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                   (iid, topic, statement, status, updated, updated))
+
+
+def test_changed_mind_from_her_insights(tmp_path):
+    mem = MemoryStore(tmp_path / "c.db")
+    assert changed_mind(mem.db) is None
+    with mem.db:
+        mem.db.execute("INSERT INTO topics (id, name, status, stage, created_at, updated_at) VALUES (1, 'Birds', 'active', 'explore', 'x', 'x')")
+        _insight(mem, 1, "Robins use one compass. Details.", "weakened", "2026-12-01")
+        _insight(mem, 2, "Magnetite does it all.", "dropped", "2026-12-10")
+        _insight(mem, 3, "Two systems work together.", "supported", "2026-12-11")
+        _insight(mem, 4, "Old idea.", "weakened", "2026-11-01")
+    c = changed_mind(mem.db)
+    assert c["count"] == 3 and [x["statement"] for x in c["recent"]] == ["Magnetite does it all.", "Robins use one compass."]
+    assert research_brief(mem.db)["changed_mind"] == c
+    t = changed_mind_text(c)
+    assert "weakened or overturned 3 of your own conclusions" in t and '"Magnetite does it all." (Birds, dropped)' in t
+    block = self_text({"research": {"in_progress": [], "changed_mind": c}})
+    assert "YOUR RESEARCH" in block and "You have changed your mind" in block

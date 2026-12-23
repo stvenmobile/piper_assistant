@@ -33,6 +33,11 @@ audio:
   noise_scale: 0.667   # Phoneme pitch/inflection variation
   noise_w: 0.8         # Phoneme duration variability
 
+research:
+  free_time:
+    minutes: 60        # Piper's own time each night (was 30, Steve 2026-12-23; default in piper_brain/config.py)
+    max_steps: 8       # questions in it at most (was 4: four questions fit in half an hour)
+
 weather:
   location: "Matthews,NC"
   cache_minutes: 10    # fetched at most this often (it used to be fetched on every LLM reply)

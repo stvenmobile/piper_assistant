@@ -8,6 +8,10 @@ consolidation, rhythm.py). For each conversation not yet digested:
      (confirmed, times + 1), an update (the new fact supersedes the old), or new.
   2. THE PORTRAIT of everyone whose facts changed: 2-3 sentences from their current facts only.
 
+Every fact must rest on the person's OWN words (grounded()): any number in it must be one they said, and most of
+its words must be in their lines or their answer to her question. The model is shown the whole conversation for
+context, but a fact taken from Piper's lines, or invented, is dropped ("not said") and counted.
+
 Only FACT_CATEGORIES are kept. Health, money, relationships, religion, politics, other people and
 anything sensitive are dropped twice: the prompt asks the model not to extract them, and every result
 is checked here (category, speaker, and a word list) - what's dropped is counted, never stored.
@@ -23,8 +27,12 @@ is checked here (category, speaker, and a word list) - what's dropped is counted
 A conversation that fails (the model unreachable, bad output) is tried again the next night; after
 MAX_ATTEMPTS it is marked digested with the error, so one bad visit can't block the rest.
 
-Version 1.3.0 - created 2026-12-01, last modified 2026-12-16
+Version 1.4.0 - created 2026-12-01, last modified 2026-12-19
 History:
+    1.4.0  2026-12-19  Facts only from the person's own words: grounded() checks each fact (people and self) against
+                       what that person said; the prompts mark Piper's lines as context only. Seen 2026-12-19: her own
+                       baseline answer ("a more intuitive and helpful household assistant") and an invented history
+                       ("first switched on in 2023") were stored as things Steve had told her.
     1.3.0  2026-12-16  Writes a portrait for anyone with facts and none (one is cleared when a fact is corrected).
     1.2.0  2026-12-15  Step 4: summaries for recent visits that have none (visit_summary.py).
     1.1.0  2026-12-01  Step 3: what the owner tells Piper about herself (self facts).
@@ -60,7 +68,8 @@ Keep ONLY these categories:
 
 NEVER extract anything about health, money, relationships or dating, religion, politics, school or
 home addresses, other people (only the speaker themselves), or anything private or embarrassing.
-Never guess or infer: only what the person plainly said. Small talk ("how are you", "thanks") is
+Never guess or infer: only what the person plainly said. Lines marked "Piper" are the robot's own words, shown
+for context only: never take a fact from them, not even when the person agrees ("yes", "sure"). Small talk ("how are you", "thanks") is
 nothing. Most conversations hold one or two facts, many hold none - an empty list is a good answer.
 
 Write each fact as a short phrase about the person, without their name ("plays the guitar").
@@ -85,6 +94,47 @@ DIGEST_SCHEMA = {
     "required": ["facts"],
 }
 
+# words that say nothing about whether a fact was really said (grounded() ignores them)
+STOP = set("""
+the and for are was were has have had his her its you your yours they them their this that with from into
+about what when where which who why how will would can could should does did not but also very more most
+just than then there here some any all one being been is am a an to of in on at by or it as be he she
+piper steve robot owner person people likes like often says said asks asked about
+live lives living built build made makes called named use uses used
+""".split())
+_WORD = re.compile(r"[a-z]+|\d+")
+
+
+def _stem(w: str) -> str:
+    w = w[:-1] if len(w) > 3 and w.endswith("s") else w
+    return w[:5]
+
+
+def grounded(fact: str, own_words: str, share: float = 0.6) -> bool:
+    """Did the person really say this? Every number in the fact appears in their own words, and at least `share`
+    of its other words do (crudely stemmed). A fact with no telling words at all is let through: there is
+    nothing to check it by, and the model's other rules still apply."""
+    said = own_words.lower()
+    said_stems = {_stem(w) for w in _WORD.findall(said) if not w.isdigit()}
+    said_numbers = set(re.findall(r"\d+", said))
+    words = [w for w in _WORD.findall(fact.lower()) if w not in STOP and (w.isdigit() or len(w) >= 3)]
+    if any(w.isdigit() and w not in said_numbers for w in words):
+        return False
+    words = [w for w in words if not w.isdigit()]
+    if not words:
+        return True
+    return sum(_stem(w) in said_stems for w in words) / len(words) >= share
+
+
+def own_words(conv: dict, name: str) -> str:
+    """Everything `name` said in the conversation, and their answer to her question."""
+    lines = [t["text"] for t in conv["turns"] if t.get("role") == "person" and str(t.get("who", "")).lower() == name.lower()]
+    q = conv.get("question") or {}
+    if str(q.get("person", "")).lower() == name.lower() and q.get("answer"):
+        lines.append(str(q["answer"]))
+    return "\n".join(lines)
+
+
 ADDRESS = re.compile(r"\b(\d{2,}|street|st\.|avenue|ave\.?|road|rd\.?|lane|drive|boulevard|apartment|apt|"
                      r"zip|postcode|p\.?o\.? box|suite|unit \d)\b", re.IGNORECASE)
 
@@ -100,7 +150,9 @@ Keep ONLY these categories:
   hopes     what the owner hopes she will be able to do
 
 Write each fact to Piper, starting with "you" or "your" ("you live in Asheville", "you were built by
-Steve to be a research companion"). Only what the owner plainly said - never guess. Most conversations
+Steve to be a research companion"). Only what the owner plainly said - never guess. Lines marked "Piper"
+are the robot's own words, shown for context only: never take a fact from them, not even when the owner
+agrees ("yes", "sure"). An answer that doesn't answer her question ("good to see you") holds nothing. Most conversations
 hold nothing about her: an empty list is a good answer. If a fact is the same as one already known
 (numbered), give its number in same_as; if it changes one, give that number in replaces.
 """
@@ -218,6 +270,10 @@ class PeopleDigest:
                 continue
             name = speakers[str(f["person"]).strip().lower()]
             text = " ".join(str(f["text"]).split())
+            if not grounded(text, own_words(conv, name)):
+                res["dropped"] += 1
+                res["why_dropped"]["not said"] = res["why_dropped"].get("not said", 0) + 1
+                continue
             kind = "observed" if f["category"] == "asks_about" else "stated"
             same = f.get("same_as")
             same = valid_ids.get(same) if isinstance(same, int) else None
@@ -255,10 +311,15 @@ class PeopleDigest:
                 + ("\n".join(f"[{i}] {f['text']} ({f['category']})" for i, f in known.items()) or "(nothing yet)")
                 + "\n" + qtext + f"\nConversation:\n{transcript(conv)}")
         reply = self.llm.json(SELF, user, SELF_SCHEMA, think=self.think)
+        said = "\n".join(owner_said + ([str(q["answer"])] if qtext else []))
         n = 0
         for f in reply.get("facts") or []:
             text = " ".join(str(f.get("text", "")).split())
             cat = f.get("category")
+            if not grounded(text, said):
+                res["dropped"] += 1
+                res["why_dropped"]["not said"] = res["why_dropped"].get("not said", 0) + 1
+                continue
             if cat not in SELF_CATEGORIES or not (3 <= len(text) <= 300) or SENSITIVE.search(text) \
                     or (cat == "place" and ADDRESS.search(text)):
                 res["dropped"] += 1
