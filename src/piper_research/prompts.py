@@ -1,5 +1,11 @@
 """
 The research loop's prompts and the JSON schemas its replies must match.
+
+Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
+History:
+    1.1.0  2026-12-20  QUESTION: questions may need a research paper (was: "answerable from encyclopedia articles"), and papers
+                       get their own search query; the same for questions from insights and from "not yet" guidance. EXTRACT: what a paper's introduction or discussion says isn't established.
+                       First version block in this file.
 """
 from piper_memory.schema import CERTAINTY, RELATIONS
 
@@ -17,10 +23,12 @@ ROLE = ("You are the research mind of Piper, a small robot who studies topics wh
 QUESTION = ROLE + """
 Choose the next question to research on a topic. Pick the most valuable of the open questions,
 or write a better one that moves understanding forward: fill a gap, test the thesis from the
-other side, or go one level deeper than what is already known. One focused question, answerable
-from encyclopedia articles. Do not repeat a question already asked.
+other side, or go one level deeper than what is already known. One focused question that an
+encyclopedia article or a research paper can answer. Do not repeat a question already asked.
 Also give 2-3 short Wikipedia search queries (a few keywords each, like article titles) that
-would find pages answering it."""
+would find pages answering it, and "paper_query": 3-6 keywords as the title of a research paper
+on exactly this question would have them (specific terms: the mechanism, the species, the method,
+the theory - not only the topic's name)."""
 
 QUESTION_SCHEMA = {
     "type": "object",
@@ -29,8 +37,9 @@ QUESTION_SCHEMA = {
         "question": {"type": "string"},
         "why": {"type": "string"},
         "search_queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
+        "paper_query": {"type": "string"},
     },
-    "required": ["open_question", "question", "why", "search_queries"],
+    "required": ["open_question", "question", "why", "search_queries", "paper_query"],
 }
 
 # ---- 2. findings from passages -----------------------------------------------------------------
@@ -49,7 +58,9 @@ page wanders into) is not a finding. Rules:
 - "certainty": how the SOURCE presents it - established (stated as accepted fact or shown by
   repeated evidence), reported (a study found, researchers observed, evidence suggests), or
   speculative (a hypothesis, proposal, claim, theory, or disputed). A named person's theory or
-  argument is speculative unless the source says it is widely accepted.
+  argument is speculative unless the source says it is widely accepted. In a research paper, what
+  the authors measured is reported, and how they interpret it or what they propose is speculative.
+  What a paper says about other people's work is reported; name whose work it is if the passage does.
 - "relations": up to 3 links between concepts the claim states, as subject - predicate -
   object, reading as a true sentence: "sun compass" used_for "navigation", "migrating bird"
   depends_on "sun compass", "cryptochrome" part_of "retina", "stellar compass" depends_on
@@ -213,7 +224,7 @@ reasoning - no outside facts. Then give at most 2 "insights":
 - "confidence": speculative, plausible or strong - how well the cited findings support it.
 - "based_on": the findings it rests on (at least 2).
 - "questions": 1-2 new research questions it raises. Each must carry the nuance of the insight
-  (not the original broad question again) and be answerable from encyclopedia articles.
+  (not the original broad question again) and be answerable from an encyclopedia article or a research paper.
 If nothing non-obvious connects these findings, return no insights - that is a fine answer."""
 
 SYNTH_SCHEMA = {
@@ -443,7 +454,7 @@ BRIEF_SCHEMA = {
 GAPS = ROLE + """
 You asked for mastery of a topic and your household said NOT YET, with guidance on what else
 needs exploring. Turn the guidance into 1-3 focused research questions you can answer from
-encyclopedia articles - the questions that would close the gap they describe."""
+encyclopedia articles or research papers - the questions that would close the gap they describe."""
 
 GAPS_SCHEMA = {"type": "object",
                "properties": {"questions": {"type": "array", "items": {"type": "string", "maxLength": 300},

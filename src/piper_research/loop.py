@@ -4,9 +4,11 @@ The research loop - one cycle:
     CHOOSE       pick a topic: stale, thin, open questions and a split of evidence raise its
                  score; topics that stopped yielding anything new (saturation) fall back
     QUESTION     the model picks an open question or writes a better one, plus search queries
-    READ         Wikipedia (pages by revision) and the Stanford Encyclopedia of Philosophy (entries
-                 by revision date): search, fetch, cut into passages, keep the ones closest to
-                 the question (embeddings) - whichever source they come from
+    READ         Wikipedia (pages by revision), the Stanford Encyclopedia of Philosophy (entries
+                 by revision date) and research papers (the whole paper where there is an open copy):
+                 search, fetch, cut into passages, keep the ones closest to the question
+                 (embeddings) - whichever source they come from, but not all from one page. A page
+                 read many times for a topic gives way to one that wasn't
     EXTRACT      the model lists findings - claim, exact quote, kind, confidence, stance,
                  relations - plus a short answer and follow-up questions
     VERIFY       a finding is kept only if its quote is really in the passages; duplicates add a
@@ -27,8 +29,11 @@ nothing new and looks for relationships between findings already known.
 
 All of it is recorded in the memory store with provenance, and logged as events.
 
-Version 1.2.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
 History:
+    1.3.0  2026-12-20  Reads whole papers (papers.py 1.1.0). Pages read very often for a topic (reread_limit; abstracts:
+                       reread_abstract) give way to others; at most passages_per_page passages from one page. Each
+                       cycle records what it read and what came of it (stats "reads"). Papers get their own query.
     1.2.0  2026-12-18  cycle(question=, insight=): research a given question, and weigh the result against a given insight
                        (her free time, free_time.py). First version block in this file.
 """
@@ -196,32 +201,58 @@ class Researcher(SynthesisMixin):
         k = r.get("open_question", 0)
         question = open_q[k - 1] if 1 <= k <= len(open_q) else " ".join(r["question"].split())
         queries = [q for q in r.get("search_queries", []) if q.strip()][:3] or [topic["name"]]
-        return {"question": question, "why": r.get("why", ""), "queries": queries}
+        return {"question": question, "why": r.get("why", ""), "queries": queries,
+                "paper_query": " ".join((r.get("paper_query") or "").split())}
 
     # ---- READ ---------------------------------------------------------------------------------
-    def read(self, question: str, queries: list[str]) -> tuple[list[dict], list[dict]]:
-        """(pages read, the passages most relevant to the question)."""
+    def times_read(self, topic_id: int | None) -> dict[str, int]:
+        """How often each page (by title) was read for this topic."""
+        if topic_id is None:
+            return {}
+        return dict(self.mem.db.execute(
+            "SELECT j.value, COUNT(*) FROM episodes e, json_each(e.stats, '$.pages') j WHERE e.topic_id = ? GROUP BY j.value",
+            (topic_id,)).fetchall())
+
+    def read(self, question: str, queries: list[str], topic_id: int | None = None,
+             paper_query: str = "") -> tuple[list[dict], list[dict]]:
+        """(pages read, the passages most relevant to the question). topic_id: pages read very often for this topic give
+        way to others (an encyclopedia page yields about half as much after 20 readings, an abstract nearly nothing
+        after 5: measured on the first two months, 2026-12-20)."""
+        seen = self.times_read(topic_id)
+        worn = lambda title, limit=self.cfg.get("reread_limit", 20): seen.get(title, 0) >= limit      # noqa: E731
         titles: list[str] = []
-        results = [self.wiki.search(q, limit=4) for q in queries]
-        for i in range(4):                          # interleave: each query's best first
+        results = [self.wiki.search(q, limit=6) for q in queries]
+        for i in range(6):                          # interleave: each query's best first
             for r in results:
                 if i < len(r) and r[i] not in titles:
                     titles.append(r[i])
+        fresh = [t for t in titles if not worn(t)]
         pages = []
-        for title in titles:
+        for title in fresh or titles[:1]:           # only well-read pages found: the best of them, once more
             if len(pages) >= self.cfg["pages_per_question"]:
                 break
             page = self.wiki.page(title)
             if page and all(p["title"] != page["title"] for p in pages):
                 pages.append(page)
-        pages += self.read_sep(queries)
-        pages += self.read_papers(queries)
+        pages += self.read_sep(queries, worn)
+        pages += self.read_papers([paper_query] if paper_query else queries, seen)
         chunks = [c for p in pages for c in passages(p, self.cfg["passage_chars"])]
-        return pages, self.rank(question, chunks)[: self.cfg["passages"]]
+        return pages, self.pick(self.rank(question, chunks))
 
-    def read_sep(self, queries: list[str]) -> list[dict]:
+    def pick(self, ranked: list[dict]) -> list[dict]:
+        """The best passages, at most passages_per_page from one page (more only if there is nothing else)."""
+        n, most = self.cfg["passages"], self.cfg.get("passages_per_page", 4)
+        out, rest, count = [], [], {}
+        for c in ranked:
+            count[c["key"]] = count.get(c["key"], 0) + 1
+            (out if count[c["key"]] <= most else rest).append(c)
+        chosen = out[:n] + rest[:max(0, n - len(out))]
+        return [c for c in ranked if any(c is x for x in chosen)]
+
+    def read_sep(self, queries: list[str], worn=lambda title: False) -> list[dict]:
         """Up to sep_pages SEP entries for the queries (its 5 s crawl delay makes each request slow,
-        so only the first two queries are searched). A failure here only costs this cycle's SEP."""
+        so only the first two queries are searched). A failure here only costs this cycle's SEP.
+        If the best entry is well read (worn), the next one is tried; all of them are: the best one again."""
         n = self.cfg.get("sep_pages", 1)
         if self.sep is None or n <= 0:
             return []
@@ -231,30 +262,44 @@ class Researcher(SynthesisMixin):
                 for e in self.sep.search(q, limit=2):
                     if e not in entries:
                         entries.append(e)
-            out = []
-            for e in entries[:n]:
+            out, again = [], []
+            for e in entries[:n + 2]:
                 page = self.sep.page(e)
                 if page:
-                    out.append(page)
-            return out
+                    (again if worn(page["title"]) else out).append(page)
+                if len(out) >= n:
+                    break
+            return out or again[:n]
         except Exception as e:                      # network, parsing: carry on with Wikipedia alone
             self.mem.log("sep_failed", error=str(e)[:200])
             return []
 
-    def read_papers(self, queries: list[str]) -> list[dict]:
-        """Up to <kind>_papers papers from each paper source, for the question's first search query
-        (they're metered or rate-limited, so one search each). Their abstracts compete with the
-        other passages for the question. A source that is limited is left alone until it resets."""
-        out = []
+    def read_papers(self, queries: list[str], seen: dict[str, int] | None = None) -> list[dict]:
+        """Up to <kind>_papers papers from each paper source, for the paper query (without one: the first search query;
+        they're metered or rate-limited, so one search each). Among the papers found, those that can be read in full
+        go first, and those read often before go last (seen: {title: times}). Their passages compete with the others
+        for the question. A source that is limited is left alone until it resets."""
+        out, seen = [], seen or {}
+        often, dry = self.cfg.get("reread_limit", 20), self.cfg.get("reread_abstract", 5)
+
+        def order(src, pid):                        # 0 is best; within the same order, as the search ranked them
+            full = getattr(src, "readable", lambda p: False)(pid)
+            page = src.peek(pid) if hasattr(src, "peek") else None
+            worn = seen.get((page or {}).get("title"), 0) >= (often if full else dry)
+            return (worn, not full)
+
         for src in self.papers:
             n = self.cfg.get(f"{src.kind}_papers", 1)
             if n <= 0 or not queries or not src.available():
                 continue
             try:
-                for pid in src.search(queries[0], limit=n)[:n]:
+                found = src.search(queries[0], limit=n + 4)
+                for pid in sorted(found, key=lambda p: order(src, p))[:n]:
                     page = src.page(pid)
                     if page and all(p["url"] != page["url"] for p in out):
                         out.append(page)
+                if not src.available():             # it said "enough" while a paper was fetched
+                    raise RuntimeError("limited while fetching a paper")
             except Exception as e:                  # network, limits: carry on without it
                 self.mem.log("source_failed", source=src.kind, error=str(e)[:200])
                 if not src.available():
@@ -356,7 +401,8 @@ class Researcher(SynthesisMixin):
 
         q = question or self.next_question(topic)
         ep = self.mem.start_episode(tid, angle=q["question"], model=self.llm.model)
-        self.mem.log("question", topic_id=tid, episode=ep, question=q["question"], why=q["why"], queries=q["queries"])
+        self.mem.log("question", topic_id=tid, episode=ep, question=q["question"], why=q["why"], queries=q["queries"],
+                     paper_query=q.get("paper_query", ""))
         self.say(f"[Research]   Q: {q['question']}")
         stats = {"question": q["question"], "pages": [], "extracted": 0, "rejected": 0, "new": 0,
                  "duplicates": 0, "extra_sources": 0, "confirms": 0, "refines": 0, "contradicts": 0,
@@ -364,10 +410,14 @@ class Researcher(SynthesisMixin):
                  "supports": 0, "challenges": 0, "neutral": 0}
         try:
             self._check()
-            pages, chosen = self.read(q["question"], q["queries"])
+            pages, chosen = self.read(q["question"], q["queries"], tid, q.get("paper_query", ""))
             stats["pages"] = [p["title"] for p in pages]
-            self.mem.log("pages_read", episode=ep, pages=stats["pages"], passages=len(chosen))
-            self.say(f"[Research]   Read: {', '.join(stats['pages']) or '(nothing found)'}")
+            stats["reads"] = self.what_was_read(pages, chosen)
+            self.mem.log("pages_read", episode=ep, pages=stats["pages"], passages=len(chosen),
+                         papers=[{"title": p["title"], "full": bool(p.get("full")), "from": p.get("full_from", "")}
+                                 for p in pages if p.get("kind") in ("openalex", "arxiv")])
+            self.say("[Research]   Read: " + (", ".join(p["title"] + (" [whole paper]" if p.get("full") else "") for p in pages)
+                                              or "(nothing found)"))
             if not chosen:
                 self.mem.end_episode(ep, "stalled", "no pages found", **stats, **self._usage(usage0, t0))
                 return {"topic": topic["name"], "episode": ep, "outcome": "stalled", **stats}
@@ -397,6 +447,13 @@ class Researcher(SynthesisMixin):
             self.mem.end_episode(ep, "error", f"{type(e).__name__}: {e}", **stats, **self._usage(usage0, t0))
             raise
 
+    @staticmethod
+    def what_was_read(pages: list[dict], chosen: list[dict]) -> list[dict]:
+        """One entry per page: its kind, whether the whole paper was read, passages given to the model, and the new
+        findings from it (counted by extract()). tools/source_report.py compares periods with it."""
+        return [{"title": p["title"], "kind": p.get("kind", "wikipedia"), "full": bool(p.get("full")), "new": 0,
+                 "passages": sum(c["key"] == f"{p.get('kind', 'wikipedia')}:{p['title']}" for c in chosen)} for p in pages]
+
     def _usage(self, before: dict, t0: float) -> dict:
         now = self.llm.usage()
         return {"llm_calls": now["llm_calls"] - before["llm_calls"],
@@ -407,7 +464,7 @@ class Researcher(SynthesisMixin):
     def extract(self, topic, ep, question, pages, chosen, stats) -> tuple[str, list[int]]:
         tid = topic["id"]
         label = {"sep": "Stanford Encyclopedia of Philosophy: ", "wikipedia": "Wikipedia: ",
-                 "openalex": "Research paper (abstract): ", "arxiv": "arXiv preprint, not peer-reviewed (abstract): "}
+                 "openalex": "Research paper: ", "arxiv": "arXiv preprint, not peer-reviewed: "}
         text = "\n\n".join(f"[{i}] ({label.get(c.get('kind'), '')}{c['title']} - {c['section'] or 'introduction'})\n{c['text']}"
                            for i, c in enumerate(chosen, 1))
         user = (f"Topic: {topic['name']}\n"
@@ -463,9 +520,12 @@ class Researcher(SynthesisMixin):
                                        stance_reason=j["reason"], sources=[(sid, quote)],
                                        judged_by=None if j.get("failed") else self.llm.model)
             stats["new"] += 1
+            for read in stats.get("reads", []):
+                if (read["kind"], read["title"]) == (page.get("kind", "wikipedia"), page["title"]):
+                    read["new"] += 1
             new_ids.append(fid)
             self.mem.log("finding", episode=ep, finding=fid, text=claim, stance=j["stance"], relevance=j["relevance"],
-                         status=status, source=page["title"])
+                         status=status, source=page["title"], section=c["section"], full=bool(page.get("full")))
             if status == "contradicts":
                 self.mem.flag("contradiction", f"{claim}  <->  {near[0]['text']}", findings=[fid, relates_to], topics=[tid])
             for rel in f.get("relations") or []:

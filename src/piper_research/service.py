@@ -28,8 +28,9 @@ Ctrl+C (or SIGTERM) stops within a few seconds: the running model call is droppe
 cycle recorded as 'interrupted'. Only a report, a session summary or a request from the dashboard is
 finished first.
 
-Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
 History:
+  1.4.0  2026-12-20  research.full_papers: whole papers, not only abstracts.
   1.3.0  2026-12-18  The rhythm starts the night with Piper's free time (free_time.py), once a night.
   1.2.0  2026-12-16  A stop no longer waits for the running model call (llm.py 1.1.0); it could take minutes.
   1.1.1  2026-11-25  nap(): never sleep a negative time. The deadline could pass between the loop check
@@ -290,11 +291,12 @@ def main():
     GATE = llm.gate = HoldGate(mem, should_stop=lambda: stop)   # Piper's conversations come first
     wiki = Wikipedia(ROOT_DIR / "data" / "research" / "wiki")
     sep = SEP(ROOT_DIR / "data" / "research" / "sep") if cfg["sep_pages"] > 0 else None
-    papers = []
+    papers, full = [], cfg.get("full_papers", True)
     if cfg.get("openalex_papers", 0) > 0:
-        papers.append(OpenAlex(ROOT_DIR / "data" / "research" / "openalex", api_key=cfg.get("openalex_api_key", "")))
+        papers.append(OpenAlex(ROOT_DIR / "data" / "research" / "openalex", api_key=cfg.get("openalex_api_key", ""),
+                               full_text=full))
     if cfg.get("arxiv_papers", 0) > 0:
-        papers.append(ArXiv(ROOT_DIR / "data" / "research" / "arxiv"))
+        papers.append(ArXiv(ROOT_DIR / "data" / "research" / "arxiv", full_text=full))
     r = Researcher(mem, llm, wiki, cfg, should_stop=lambda: stop, sep=sep, papers=papers)
     schedule = Schedule(cfg["windows"], cfg["days"])
 

@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.18.0 - created before 2026-11-24 (see git history), last modified 2026-12-18
+Version 1.19.0 - created before 2026-11-24 (see git history), last modified 2026-12-20
 History:
+    1.19.0 2026-12-20  research.full_papers, reread_limit, reread_abstract, passages_per_page: whole papers, less rereading.
     1.18.0 2026-12-18  maintenance.window: the daily hour when Piper may be shut down for updates; she is told of it.
                        research.free_time: half an hour a night that is hers.
     1.17.0 2026-12-16  quantum_tools.repos_timeout_s; research_vault section (the review dashboard's finds).
@@ -206,12 +207,17 @@ DEFAULTS: dict = {
         "pages_per_question": 3,          # Wikipedia pages read per question
         "sep_pages": 1,                   # + Stanford Encyclopedia of Philosophy entries (0 = off); its
                                           #   passages compete with Wikipedia's for the question
-        "openalex_papers": 2,             # + research papers (abstracts) from OpenAlex per question (0 = off)
+        "openalex_papers": 2,             # + research papers from OpenAlex per question (0 = off)
         "openalex_api_key": "",           #   free key from openalex.org (set OPENALEX_API_KEY in .env): without one the daily allowance
-                                          #   is ~100 searches, then Piper skips OpenAlex until it resets
-        "arxiv_papers": 1,                # + arXiv preprints (abstracts) per question (0 = off)
+                                          #   is ~100 searches, then Piper skips OpenAlex until it resets;
+                                          #   with one she can also fetch OpenAlex's own copies of papers
+        "arxiv_papers": 1,                # + arXiv preprints per question (0 = off)
+        "full_papers": True,              # read the whole paper where there is an open copy (False: abstracts only)
+        "reread_limit": 20,               # a page read this often for a topic gives way to others ...
+        "reread_abstract": 5,             # ... a paper with only an abstract already after this many
         "passages": 8,                    # best passages (by similarity to the question) given to the model
         "passage_chars": 1200,
+        "passages_per_page": 4,           # at most this many of them from one page
         "max_findings": 8,                # per cycle
         "judge_think": True,              # thinking mode for the judges (stance + relevance, cross-topic
                                           #   links, reflection) - slower, but they're where 14B errs

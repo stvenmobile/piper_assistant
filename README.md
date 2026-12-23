@@ -268,16 +268,20 @@ research with no end, in a daily structure (`src/piper_research/rhythm.py`, `res
 | 08:00-02:00 | **Pause**, every day (`pause_days`) - the PC's GPU is left to conversation (since 2026-11-24; was 10:00-17:00 on weekdays) |
 | otherwise | **Explore** - the night starts with **her free time** (below), then research and synthesis cycles, with a checkpoint every hour |
 
-**Her free time** (`src/piper_research/free_time.py`, `research.free_time`; test case, design: `ambitions_design.md` in the Claude project docs): once a night, half an hour is Piper's. She is offered one of her own questions, one of her own conclusions to check, a subject she said she'd go back to, two random Wikipedia articles and nothing at all, shuffled; what she chooses is really done. Her own questions and conclusions become ordinary research; notes on other subjects stay with the choice, each with a checked quote. The next night she looks back and says whether she'd choose it again. The People tab's **Her free time** card shows every choice and has the pause button; what she chose and what came of it (never her stated reason) reaches conversation.
+**Her free time** (`src/piper_research/free_time.py`, `research.free_time`; test case, design: `ambitions_design.md` in the Claude project docs): once a night, an hour is Piper's (`research.free_time.minutes`, up to `max_steps` questions). She is offered one of her own questions, one of her own conclusions to check, a subject she said she'd go back to, two random Wikipedia articles and nothing at all, shuffled; what she chooses is really done. Her own questions and conclusions become ordinary research; notes on other subjects stay with the choice, each with a checked quote. The next night she looks back and says whether she'd choose it again. The People tab's **Her free time** card shows every choice and has the pause button; what she chose and what came of it (never her stated reason) reaches conversation.
 
 Each research cycle, Piper researches the topics in her memory (`piper_memory`):
 - picks a topic, favouring stale, thin and evenly-argued ones;
 - picks or writes a question;
 - reads Wikipedia, a Stanford Encyclopedia of Philosophy entry, and research papers - published
   journal papers from **OpenAlex** (the well-cited first) and **arXiv** preprints (labelled not
-  peer-reviewed) - and keeps the passages closest to the question. OpenAlex is metered: without a
-  free key (`OPENALEX_API_KEY` in `.env`) it allows about 100 searches a day, and Piper skips it
-  until its allowance resets; arXiv is skipped for an hour if it says "too many requests";
+  peer-reviewed) - and keeps the passages closest to the question, at most 4 from one page.
+  **Papers are read whole** where there is an open copy (`fulltext.py`, `research.full_papers`): from
+  Europe PMC, OpenAlex's own copies (needs the key; at most 60 a day) or arXiv's web version; the rest
+  stay an abstract. A page already read 20 times for a topic (an abstract: 5 times) gives way to others.
+  OpenAlex is metered: without a free key (`OPENALEX_API_KEY` in `.env`) it allows about 100 searches
+  a day, and Piper skips it until its allowance resets; arXiv is skipped for an hour if it says "too
+  many requests". `tools/source_report.py` compares what each source gives her, before and after a date;
 - has the research model (`research.model`, default `qwen3:30b-a3b` on the PC's Ollama) extract findings.
 
 A finding is kept only if its supporting quote really appears in the page. A separate judge,
