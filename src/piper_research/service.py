@@ -28,8 +28,10 @@ Ctrl+C (or SIGTERM) stops within a few seconds: the running model call is droppe
 cycle recorded as 'interrupted'. Only a report, a session summary or a request from the dashboard is
 finished first.
 
-Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
+Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
 History:
+  1.5.0  2026-12-24  SLEEP (sleep.py) in its window after her free time, with its own model if research.sleep.model
+                     names one; --sleep MINUTES sleeps now.
   1.4.0  2026-12-20  research.full_papers: whole papers, not only abstracts.
   1.3.0  2026-12-18  The rhythm starts the night with Piper's free time (free_time.py), once a night.
   1.2.0  2026-12-16  A stop no longer waits for the running model call (llm.py 1.1.0); it could take minutes.
@@ -55,6 +57,7 @@ from piper_memory.seeds import load_seeds             # noqa: E402
 from piper_research import (Interrupted, LLMError, OllamaChat, Researcher, Schedule, Wikipedia,  # noqa: E402
                             WikiError)
 from piper_research.free_time import FreeTime           # noqa: E402
+from piper_research.sleep import Sleep                  # noqa: E402
 from piper_research.hold import HoldGate               # noqa: E402
 from piper_research.mastery import apply_requests       # noqa: E402
 from piper_research.rhythm import Curator, Rhythm       # noqa: E402
@@ -156,10 +159,32 @@ def _free_time(free, mem, now) -> str:
         return "retry"
 
 
-def run_rhythm(r, mem, cfg):
+def _sleep(sleep, mem, now, consolidate_min: int) -> str:
+    """Tonight's sleep, until its window ends (or consolidation starts): 'ok' | 'stop' | 'retry'."""
+    end = sleep.window_end(now)
+    cons = now.replace(hour=consolidate_min // 60, minute=consolidate_min % 60, second=0, microsecond=0)
+    if now < cons < end:
+        end = cons
+    try:
+        sleep.night(time.monotonic() + (end - now).total_seconds(), should_stop=lambda: stop, now=now)
+        return "ok"
+    except Interrupted:
+        return "stop"
+    except Exception as e:
+        if not isinstance(e, (LLMError, EmbedError, LookupError)):
+            traceback.print_exc()
+        print(f"[Research] Sleep: {type(e).__name__}: {e}")
+        mem.log("research_error", error=f"sleep: {type(e).__name__}: {e}"[:200])
+        if not sleep.failed(now):
+            nap(120)
+        return "retry"
+
+
+def run_rhythm(r, mem, cfg, sleep=None):
     """Research with no end, in the daily rhythm (rhythm.py). Reports are written only for days the
     service was running at report time (no catching up on start)."""
     rh, cur, free = Rhythm(cfg["rhythm"]), Curator(r), FreeTime(r, cfg.get("free_time") or {})
+    sleep = sleep or Sleep(r, cfg.get("sleep") or {})
     started = datetime.now()
     print(f"[Research] Rhythm: {rh.describe()}. Ctrl+C stops")
     state = {"day_start": None, "cycles": 0, "block_t": time.monotonic(), "block_cycles": 0, "phase": None}
@@ -243,6 +268,10 @@ def run_rhythm(r, mem, cfg):
             if _free_time(free, mem, now) == "stop":
                 break
             continue
+        if sleep.due(now):                                                          # SLEEP, once a night
+            if _sleep(sleep, mem, now, rh.consolidate[0]) == "stop":
+                break
+            continue
                                                                                     # EXPLORE
         result = _research_step(r, mem, cfg)
         if result == "stop":
@@ -274,6 +303,8 @@ def main():
     ap.add_argument("--delete-topic", metavar="NAME", help="remove this topic and everything that belongs to it")
     ap.add_argument("--recheck-stances", action="store_true",
                     help="queue every supports / challenges verdict for the judge again (after a prompt change)")
+    ap.add_argument("--sleep", type=float, default=0, metavar="MINUTES",
+                    help="sleep now (sleep.py: gists, fading, conflicts) for up to MINUTES, then stop")
     args = ap.parse_args()
     if args.once:
         args.cycles = 1
@@ -299,6 +330,14 @@ def main():
         papers.append(ArXiv(ROOT_DIR / "data" / "research" / "arxiv", full_text=full))
     r = Researcher(mem, llm, wiki, cfg, should_stop=lambda: stop, sep=sep, papers=papers)
     schedule = Schedule(cfg["windows"], cfg["days"])
+    scfg = cfg.get("sleep") or {}
+    sleep_llm = llm
+    if scfg.get("model") and scfg["model"] != cfg["model"]:                     # a better model for the night
+        sleep_llm = OllamaChat(cfg["url"] or CONFIG["llm"]["base_url"], scfg["model"], temperature=cfg["temperature"],
+                               num_ctx=cfg["num_ctx"], think=cfg["think"], keep_alive=cfg["keep_alive"],
+                               timeout=scfg.get("timeout_s", cfg["timeout_s"]), max_tokens=cfg["max_tokens"])
+        sleep_llm.gate = GATE
+    sleep = Sleep(r, scfg, llm=sleep_llm)
 
     if args.delete_topic:
         match = mem.db.execute("SELECT id FROM topics WHERE name = ?", (args.delete_topic.strip(),)).fetchone()
@@ -327,6 +366,11 @@ def main():
         out = r.rejudge(limit=args.rejudge)
         print(f"[Research] {out} in {time.monotonic() - t0:.0f} s; {r.unjudged()} left")
         return
+    if args.sleep:
+        print(f"[Research] Sleeping for up to {args.sleep:g} minutes with {sleep.llm.model}; {sleep.backlog()} findings to sleep on")
+        print(f"[Research] {sleep.night(time.monotonic() + args.sleep * 60, should_stop=lambda: stop)}")
+        mem.close()
+        return
     if args.overnight:
         since = (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat(timespec="seconds")
         print(f"[Research] Overnight: {r.overnight(since)}")
@@ -338,7 +382,7 @@ def main():
         args.now = True
         if hours <= 0 and not args.cycles:
             print(f"[Research] {cfg['model']} via {llm.url}; memory {mem.path}")
-            run_rhythm(r, mem, cfg)
+            run_rhythm(r, mem, cfg, sleep)
             mem.close()
             return
         session_end = time.monotonic() + hours * 3600 if hours > 0 else None

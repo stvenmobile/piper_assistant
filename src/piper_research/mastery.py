@@ -22,6 +22,11 @@ MASTERY - the goal for every topic. Piper works towards it; her household confir
 
 Topics close to mastery get a little more of her time (the completion drive in topic_scores):
 finishing is worth more than starting.
+
+Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
+History:
+    1.1.0  2026-12-24  Faded findings (sleep.py) are left out of the material; gists aren't counted as findings.
+                       First version block in this file.
 """
 import json
 from datetime import datetime, timezone
@@ -58,7 +63,7 @@ def readiness(mem, topic: dict, cfg: dict) -> dict:
     tid = topic["id"]
     window = cfg.get("mastery_window", 10)
     sat = recent_saturation(mem, tid, window)
-    n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind != 'question'"
+    n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind NOT IN ('question', 'gist')"
                        " AND relevance != 'off_topic'", (tid,)).fetchone()[0]
     need_sat, need_n = cfg.get("mastery_saturation", 0.7), cfg.get("mastery_min_findings", 60)
     if topic.get("mastery") == "candidate":            # hysteresis: once asked, keep asking unless it clearly slips
@@ -139,7 +144,7 @@ class Mastery:
         mem, r = self.mem, self.r
         t = mem.get_topic(topic_id)
         rows = mem.db.execute("SELECT id, text, stance, confidence FROM findings WHERE topic_id = ? AND kind != 'question'"
-                              " AND relevance != 'off_topic' ORDER BY (relevance = 'core') DESC, confidence DESC,"
+                              " AND relevance != 'off_topic' AND faded_at IS NULL ORDER BY (relevance = 'core') DESC, confidence DESC,"
                               " (stance != 'neutral') DESC, id DESC LIMIT 45", (topic_id,)).fetchall()
         level = {0.9: "established", 0.6: "reported", 0.3: "speculative"}
         bal = mem.stance_balance(topic_id)

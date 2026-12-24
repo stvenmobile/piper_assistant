@@ -29,8 +29,10 @@ nothing new and looks for relationships between findings already known.
 
 All of it is recorded in the memory store with provenance, and logged as events.
 
-Version 1.3.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
+Version 1.4.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
 History:
+    1.4.0  2026-12-24  reflect() sees the previous position and the open conflicts, and records a change of view, with why,
+                       in revisions. Faded findings (sleep.py) are left out of reflection; gists aren't counted as findings.
     1.3.0  2026-12-20  Reads whole papers (papers.py 1.1.0). Pages read very often for a topic (reread_limit; abstracts:
                        reread_abstract) give way to others; at most passages_per_page passages from one page. Each
                        cycle records what it read and what came of it (stats "reads"). Papers get their own query.
@@ -98,7 +100,7 @@ class Researcher(SynthesisMixin):
             if t["status"] in ("retired", "explored"):      # deeply explored topics aren't researched
                 continue
             eps = [e for e in self.mem.episodes(t["id"], limit=8) if e.get("kind", "research") == "research"][:3]
-            n = self.mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind != 'question'",
+            n = self.mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind NOT IN ('question', 'gist')",
                                     (t["id"],)).fetchone()[0]
             staleness = min(1.0, _hours_since(eps[0]["started_at"] if eps else None, now) / 24)
             thin = 1 / (1 + n / 15)
@@ -594,19 +596,31 @@ class Researcher(SynthesisMixin):
     def reflect(self, tid: int) -> dict:
         topic = self.mem.get_topic(tid)
         rows = self.mem.db.execute("SELECT text, stance, confidence FROM findings WHERE topic_id = ? AND kind != 'question'"
-                                   " AND relevance != 'off_topic' ORDER BY (relevance = 'core') DESC,"
+                                   " AND relevance != 'off_topic' AND faded_at IS NULL ORDER BY (relevance = 'core') DESC,"
                                    " (stance != 'neutral') DESC, confidence DESC, id DESC LIMIT 40", (tid,)).fetchall()
         if not rows:
             return {}
         bal = self.mem.stance_balance(tid)
         level = {0.9: "established", 0.6: "reported", 0.3: "speculative"}
         lines = [f"[{r['stance']}, {level.get(r['confidence'], 'reported')}] {r['text']}" for r in rows]
+        before = next((x for x in self.mem.remarks(tid) if x["kind"] == "position"), None)
+        conflicts = [t["note"] for t in self.mem.tensions(tid, open_only=True, limit=5) if t["note"]]
         user = (f"Topic: {topic['name']}\n"
                 + (f"Thesis: {topic['thesis']}\nBalance: {bal['supports']['count']} supporting,"
                    f" {bal['challenges']['count']} challenging, {bal['neutral']['count']} neutral\n"
                    if topic["thesis"] else "Thesis: (none - open exploration)\n")
-                + "\nFindings:\n" + P.numbered(lines))
+                + "\nFindings:\n" + P.numbered(lines)
+                + (f"\n\nYour previous position ({before['written_at'][:10]}):\n{before['text']}" if before else "")
+                + ("\n\nOpen conflicts in your memory:\n" + P.numbered(conflicts) if conflicts else ""))
         r = self.llm.json(P.REFLECT, user, P.REFLECT_SCHEMA, think=self.judge_think)
+        changed = tidy_remark(r.get("changed", "")) if before else ""
+        if changed and tidy_remark(r.get("position", "")) and tidy_remark(r["position"]) != before["text"]:
+            self.mem.revise("position", tid, "position", before["text"], tidy_remark(r["position"]), changed,
+                            self.llm.model, tid)
+        if tidy_remark(r.get("position", "")):           # conflicts with the old position are now weighed in the new one
+            for t in self.mem.tensions(tid, open_only=True, limit=20):
+                if t["b_id"] is None:
+                    self.mem.settle_tension(t["id"], "weighed", by=self.llm.model)
         for kind in ("position", "learned", "unsure", "mastery_gap"):
             if tidy_remark(r.get(kind, "")):
                 self.mem.set_remark(kind, tidy_remark(r[kind]), topic_id=tid)

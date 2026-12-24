@@ -3,6 +3,8 @@ The research loop's prompts and the JSON schemas its replies must match.
 
 Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-12-20
 History:
+    1.2.0  2026-12-24  REFLECT sees the previous position and the open conflicts, and says what changed and why ("changed").
+                       SLEEP_GIST and SLEEP_SETTLE: the nightly sleep (sleep.py).
     1.1.0  2026-12-20  QUESTION: questions may need a research paper (was: "answerable from encyclopedia articles"), and papers
                        get their own search query; the same for questions from insights and from "not yet" guidance. EXTRACT: what a paper's introduction or discussion says isn't established.
                        First version block in this file.
@@ -182,15 +184,20 @@ established findings back it.
 - "next_questions": up to 3 questions worth researching next, to strengthen the weak side or
   fill the biggest gap.
 - "mastery_gap": in one sentence, what still stands between you and mastery of this topic
-  (at most 40 words)."""
+  (at most 40 words).
+- "changed": if a previous position is given, what changed in your view since then and why, in
+  one sentence ("" if your view is the same, or there is no previous position). Only real changes
+  of view count, not new wording. Conflicts in your memory that are still open are listed too:
+  weigh them, don't hide them."""
 
 REFLECT_SCHEMA = {"type": "object",
                   "properties": {"position": {"type": "string", "maxLength": 700},
                                  "learned": {"type": "string", "maxLength": 300},
                                  "unsure": {"type": "string", "maxLength": 240},
                                  "next_questions": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
-                                 "mastery_gap": {"type": "string", "maxLength": 300}},
-                  "required": ["position", "learned", "unsure", "next_questions", "mastery_gap"]}
+                                 "mastery_gap": {"type": "string", "maxLength": 300},
+                                 "changed": {"type": "string", "maxLength": 300}},
+                  "required": ["position", "learned", "unsure", "next_questions", "mastery_gap", "changed"]}
 
 # ---- 5. the morning summary -----------------------------------------------------------------------
 OVERNIGHT = ROLE + """
@@ -475,3 +482,64 @@ PROPOSE_SCHEMA = {"type": "object",
 
 def numbered(items: list[str]) -> str:
     return "\n".join(f"{i}. {t}" for i, t in enumerate(items, 1)) or "(none)"
+
+
+# ---- 9. SLEEP: simplifying what she remembers (sleep.py) -------------------------------------------
+SLEEP_GIST = ROLE + """
+You are asleep: nothing new is read, you only sort what you already remember. Below are findings
+from your memory on one topic that are about related things (and, if there is one, the gist you
+already keep of them). Like a person's memory overnight, keep what matters and let the detail go.
+- "gists": 1 or 2 statements (one is usual) that keep the important part of these findings: what is
+  established, what is only reported or proposed, and whose idea it is if that matters. Each at most
+  60 words, plain and specific - never "various sources discuss X". Use only what the findings say;
+  any number in a gist must be one that is in them. "based_on": the numbers of the findings it rests
+  on (at least 2). "certainty": established | reported | speculative - the weakest that fits what the
+  gist claims. "stance": toward the topic's thesis, if there is one: supports | challenges | neutral.
+  If a gist you already keep is given, your first gist is its new version: keep what it said unless
+  these findings show it was wrong.
+- "consistency": agree | conflict | conditional | mixed - do these findings fit together?
+  "consistency_note": one sentence: what conflicts with what, or under which conditions each holds
+  ("" if they agree).
+- "position_fit": fits | conflicts | not_related - do they fit your current position on the topic?
+  "position_note": one sentence, only if they conflict with it.
+- "keep_sharp": numbers of findings worth remembering word for word - a precise figure, a named study,
+  a surprising detail - at most a third of them.
+- "conflicting": pairs of finding numbers that really contradict each other, e.g. [[2, 5]]."""
+
+SLEEP_GIST_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "gists": {"type": "array", "maxItems": 2, "items": {
+            "type": "object",
+            "properties": {"text": {"type": "string", "maxLength": 500},
+                           "based_on": {"type": "array", "items": {"type": "integer"}},
+                           "certainty": {"type": "string", "enum": ["established", "reported", "speculative"]},
+                           "stance": {"type": "string", "enum": ["supports", "challenges", "neutral"]}},
+            "required": ["text", "based_on", "certainty", "stance"]}},
+        "consistency": {"type": "string", "enum": ["agree", "conflict", "conditional", "mixed"]},
+        "consistency_note": {"type": "string", "maxLength": 300},
+        "position_fit": {"type": "string", "enum": ["fits", "conflicts", "not_related"]},
+        "position_note": {"type": "string", "maxLength": 300},
+        "keep_sharp": {"type": "array", "items": {"type": "integer"}},
+        "conflicting": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+    },
+    "required": ["gists", "consistency", "consistency_note", "position_fit", "position_note", "keep_sharp", "conflicting"],
+}
+
+SLEEP_SETTLE = ROLE + """
+You are asleep: nothing new is read. Two findings in your memory were marked as contradicting each
+other. Decide what to make of it, from what they say and how they were reported:
+- "verdict": outdated (one is weaker, older or superseded and should give way - say which),
+  conditional (both can hold: under different conditions, for different things, or at different
+  levels of explanation), no_conflict (they don't really contradict each other), unresolved (a real
+  conflict that what you have can't settle).
+- "weaker": 1 or 2 for outdated - the one that gives way; otherwise 0.
+- "note": one sentence: why, or under which conditions each holds. Plain words, no numbers of findings."""
+
+SLEEP_SETTLE_SCHEMA = {
+    "type": "object",
+    "properties": {"verdict": {"type": "string", "enum": ["outdated", "conditional", "no_conflict", "unresolved"]},
+                   "weaker": {"type": "integer"},
+                   "note": {"type": "string", "maxLength": 300}},
+    "required": ["verdict", "weaker", "note"],
+}

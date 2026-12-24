@@ -11,15 +11,18 @@ report. Local time; the defaults (config research.rhythm) - research runs only 0
                                left over goes to the re-judging backlog
     07:00         REPORT       the daily report (and the weekly one on the weekly day)
     08:00-02:00   PAUSE        the PC's GPU is left to conversation - every day (pause_days)
-    otherwise     EXPLORE      the night starts with her FREE TIME (free_time.py: an hour, her choice); then
+    otherwise     EXPLORE      the night starts with her FREE TIME (free_time.py: an hour, her choice); SLEEP
+                               (sleep.py) has its own window before consolidation (it ends early when nothing
+                               is left); otherwise
                                research and synthesis cycles (synthesis.py decides which), with a
                                CHECKPOINT every hour: topic stages updated, logged
 
 Rhythm says which phase a moment is in; Curator does the checkpoint / consolidation / report /
 topic-decision work with a Researcher. service.py runs the loop.
 
-Version 1.5.1 - created before 2026-11-24 (see git history), last modified 2026-12-23
+Version 1.6.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.6.0  2026-12-24  The daily report says what sleep did ("While I slept"). Gists aren't counted as findings.
     1.5.1  2026-12-23  Docstring: free time is an hour.
     1.5.0  2026-12-18  The daily report shows her free time: what she chose, what she found, what she said looking back.
     1.4.0  2026-12-18  The weekly report lists every change made to her code since the last one (code_changes.py), with her own
@@ -187,7 +190,7 @@ class Curator:
         for t in topics:                                     # 2. a synthesis pass over every topic
             if not time_left():
                 break
-            n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind != 'question'"
+            n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind NOT IN ('question', 'gist')"
                                " AND relevance != 'off_topic'", (t["id"],)).fetchone()[0]
             if n < self.cfg.get("synth_min_findings", 15):
                 continue
@@ -276,7 +279,7 @@ class Curator:
         m = Mastery(r)
         for t in mem.current_topics():
             eps = [e for e in mem.episodes(t["id"], limit=20) if e.get("kind", "research") == "research"][:10]
-            n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind != 'question'"
+            n = mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind NOT IN ('question', 'gist')"
                                " AND relevance != 'off_topic'", (t["id"],)).fetchone()[0]
             open_q = r.open_questions(t["id"])
             stalled = sum(1 for e in eps if e["outcome"] == "stalled")
@@ -435,6 +438,14 @@ class Curator:
             mine = []
         if mine:
             lines += ["", "## My free time"] + mine
+        try:
+            from piper_research.sleep import Sleep
+            slept = Sleep(r, self.cfg.get("sleep") or {}).report_lines(since, until)
+        except Exception as e:                               # never let it stop the report
+            mem.log("research_error", error=f"report, sleep: {type(e).__name__}: {e}"[:200])
+            slept = []
+        if slept:
+            lines += ["", "## While I slept"] + slept
         if decisions:
             lines += ["", "## Topic decisions"] + [f"- **{d['action']}** {d['topic']} - {d['reason']}" for d in decisions]
         lines += ["", "## Housekeeping",

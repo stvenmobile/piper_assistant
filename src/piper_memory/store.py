@@ -9,8 +9,10 @@ writer writes.
 Without an embedder (or when the embedder is unreachable) everything still works except the
 similarity features; items are stored unembedded and backfill_embeddings() catches up later.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.2.0  2026-12-24  Sleep (schema v11): gists, faded findings (left out of similar() except for duplicate checks; the stance
+                       balance counts the originals, not the gists), revisions (every change to a memory, with why), tensions.
     1.1.0  2026-12-16  The indexes are loaded in one step (VectorIndex.load). Adding the stored vectors one by one
                        copied the whole matrix each time: ~3.5 minutes at start-up with 25,000 findings.
 """
@@ -25,7 +27,7 @@ import numpy as np
 from piper_memory.embed import EmbedError, normalise
 from piper_memory.schema import (DDL, EPISODE_KINDS, FINDING_KINDS, FINDING_STATUS, INSIGHT_KINDS, INSIGHT_STATUS,
                                  MIGRATIONS, RELATIONS, RELEVANCE, REPORT_KINDS, SCHEMA_VERSION, SOURCE_KINDS,
-                                 STANCES, TOPIC_STAGES, TOPIC_STATUS)
+                                 STANCES, TENSION_VERDICTS, TOPIC_STAGES, TOPIC_STATUS)
 
 
 def now() -> str:
@@ -142,6 +144,7 @@ class MemoryStore:
     def _load_indexes(self):
         rows = self.db.execute("SELECT id, embedding FROM findings WHERE embedding IS NOT NULL ORDER BY id").fetchall()
         self.findings_index.load([r["id"] for r in rows], [r["embedding"] for r in rows])
+        self.faded = {r[0] for r in self.db.execute("SELECT id FROM findings WHERE faded_at IS NOT NULL")}
         self._load_concepts()
 
     def _load_concepts(self):
@@ -373,11 +376,8 @@ class MemoryStore:
         with self.lock, self._write():
             self.db.execute("UPDATE findings SET relates_to = NULL WHERE relates_to = ?", (finding_id,))
             self.db.execute("DELETE FROM findings WHERE id = ?", (finding_id,))
-        if finding_id in self.findings_index.ids:
-            i = self.findings_index.ids.index(finding_id)
-            del self.findings_index.ids[i]
-            self.findings_index.matrix = (None if not self.findings_index.ids else
-                                          np.delete(self.findings_index.matrix, i, axis=0))
+        self._unindex(finding_id)
+        self.faded.discard(finding_id)
 
     def add_finding_source(self, finding_id: int, source_id: int, excerpt: str = "") -> bool:
         """Another source for an existing finding (a second page saying the same thing).
@@ -431,7 +431,8 @@ class MemoryStore:
         excluded)."""
         out = {s: {"count": 0, "weight": 0.0} for s in STANCES}
         for r in self.db.execute("SELECT stance, COUNT(*) AS n, SUM(confidence) AS w FROM findings WHERE topic_id = ?"
-                                 " AND kind != 'question' AND relevance != 'off_topic' GROUP BY stance", (topic_id,)):
+                                 " AND kind NOT IN ('question', 'gist') AND relevance != 'off_topic' GROUP BY stance",
+                                 (topic_id,)):
             out[r["stance"]] = {"count": r["n"], "weight": round(r["w"] or 0.0, 3)}
         return out
 
@@ -458,11 +459,137 @@ class MemoryStore:
                                (query, limit))
         return [self.get_finding(r["rowid"]) for r in rows]
 
+    # ---- sleep: gists, fading, history, tensions ----------------------------------------------------
+    def revise(self, item: str, item_id: int | None, change: str, before: str = "", after: str = "", why: str = "",
+               by: str = "", topic_id: int | None = None) -> int:
+        """Record a change to a memory (the history Piper can look back on)."""
+        with self.lock, self._write():
+            return self.db.execute("INSERT INTO revisions (ts, item, item_id, change, before, after, why, by, topic_id)"
+                                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   (now(), item, item_id, change, before, after, " ".join(why.split())[:500], by,
+                                    topic_id)).lastrowid
+
+    def revisions(self, item: str | None = None, item_id: int | None = None, since: str | None = None,
+                  change: str | None = None, limit: int = 100) -> list[dict]:
+        where, args = [], []
+        for col, val in (("item", item), ("item_id", item_id), ("change", change)):
+            if val is not None:
+                where.append(f"{col} = ?"); args.append(val)
+        if since:
+            where.append("ts >= ?"); args.append(since)
+        sql = "SELECT * FROM revisions" + (" WHERE " + " AND ".join(where) if where else "")
+        return [dict(r) for r in self.db.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, limit))]
+
+    def restate(self, finding_id: int, text: str, why: str = "", by: str = ""):
+        """New wording for a finding (a gist that took in more detail); the old wording goes to revisions."""
+        old = self.get_finding(finding_id)
+        if old is None or old["text"] == text:
+            return
+        vector = self._embed(text)
+        with self.lock, self._write():
+            self.db.execute("UPDATE findings SET text = ?, embedding = ? WHERE id = ?", (text, _blob(vector), finding_id))
+        self._unindex(finding_id)
+        if vector is not None:
+            self.findings_index.add(finding_id, vector)
+        self.revise("gist" if old["kind"] == "gist" else "finding", finding_id, "restated", old["text"], text, why, by,
+                    old["topic_id"])
+
+    def fold(self, finding_ids: list[int], gist_id: int, by: str = ""):
+        """These findings are now held by a gist (they stay active until fade() lets them go)."""
+        with self.lock, self._write():
+            for fid in finding_ids:
+                self.db.execute("UPDATE findings SET folded_into = ? WHERE id = ? AND id != ?", (gist_id, fid, gist_id))
+        for fid in finding_ids:
+            self.revise("finding", fid, "folded", after=f"gist #{gist_id}", by=by)
+
+    def fade(self, finding_ids: list[int], why: str, by: str = "") -> int:
+        """Out of active memory (reflection, synthesis, search); still counted as evidence and for duplicates."""
+        n, at = 0, now()
+        for fid in finding_ids:
+            with self.lock, self._write():
+                done = self.db.execute("UPDATE findings SET faded_at = ? WHERE id = ? AND faded_at IS NULL", (at, fid)).rowcount
+            if done:
+                self.faded.add(fid)
+                self.revise("finding", fid, "faded", why=why, by=by)
+                n += 1
+        return n
+
+    def wear(self, finding_id: int, trace: str, by: str = "sleep"):
+        """A long-faded detail keeps only a trace; its full wording is kept in revisions."""
+        old = self.get_finding(finding_id)
+        if old is None or old["worn_at"]:
+            return
+        with self.lock, self._write():
+            self.db.execute("UPDATE findings SET text = ?, worn_at = ?, embedding = NULL WHERE id = ?", (trace, now(), finding_id))
+        self._unindex(finding_id)
+        self.revise("finding", finding_id, "worn", old["text"], trace, "faded long ago", by, old["topic_id"])
+
+    def mark_slept(self, finding_ids: list[int]):
+        at = now()
+        with self.lock, self._write():
+            self.db.executemany("UPDATE findings SET slept_at = ? WHERE id = ?", [(at, f) for f in finding_ids])
+
+    def _unindex(self, finding_id: int):
+        idx = self.findings_index
+        if finding_id in idx.ids:
+            i = idx.ids.index(finding_id)
+            del idx.ids[i]
+            idx.matrix = None if not idx.ids else np.delete(idx.matrix, i, axis=0)
+
+    def add_tension(self, a_id: int, b_id: int | None, topic_id: int | None, verdict: str = "open", note: str = "",
+                    weaker: int | None = None, by: str = "") -> int:
+        if verdict not in TENSION_VERDICTS:
+            raise ValueError(f"verdict must be one of {TENSION_VERDICTS}")
+        with self.lock, self._write():
+            tid = self.db.execute("INSERT INTO tensions (topic_id, a_id, b_id, verdict, weaker, note, by, created_at, settled_at)"
+                                  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                  (topic_id, a_id, b_id, verdict, weaker, " ".join(note.split())[:500], by, now(),
+                                   None if verdict in ("open", "unresolved") else now())).lastrowid
+        if verdict not in ("open", "no_conflict"):
+            self.revise("tension", tid, "settled" if verdict != "unresolved" else "unresolved",
+                        after=verdict, why=note, by=by, topic_id=topic_id)
+        return tid
+
+    def settle_tension(self, tension_id: int, verdict: str, note: str = "", weaker: int | None = None, by: str = ""):
+        if verdict not in TENSION_VERDICTS:
+            raise ValueError(f"verdict must be one of {TENSION_VERDICTS}")
+        row = self.db.execute("SELECT topic_id, note FROM tensions WHERE id = ?", (tension_id,)).fetchone()
+        if row is None:
+            return
+        note = " ".join((note or row["note"]).split())[:500]
+        with self.lock, self._write():
+            self.db.execute("UPDATE tensions SET verdict = ?, note = ?, weaker = ?, by = ?, settled_at = ? WHERE id = ?",
+                            (verdict, note, weaker, by, None if verdict in ("open", "unresolved") else now(), tension_id))
+        self.revise("tension", tension_id, "settled" if verdict != "unresolved" else "unresolved", after=verdict, why=note, by=by,
+                    topic_id=row["topic_id"])
+
+    def tag(self, finding_id: int, tag: str):
+        with self.lock, self._write():
+            self._tag(finding_id, tag)
+
+    def open_tension_ids(self, topic_id: int | None = None) -> set[int]:
+        """Findings in a conflict that isn't settled (unresolved counts as open)."""
+        sql = "SELECT a_id, b_id FROM tensions WHERE verdict IN ('open', 'unresolved')"
+        rows = self.db.execute(sql + (" AND topic_id = ?" if topic_id is not None else ""),
+                               (topic_id,) if topic_id is not None else ()).fetchall()
+        return {x for r in rows for x in r if x}
+
+    def tensions(self, topic_id: int | None = None, open_only: bool = False, limit: int = 50) -> list[dict]:
+        where, args = [], []
+        if topic_id is not None:
+            where.append("topic_id = ?"); args.append(topic_id)
+        if open_only:
+            where.append("verdict IN ('open', 'unresolved')")
+        sql = "SELECT * FROM tensions" + (" WHERE " + " AND ".join(where) if where else "")
+        return [dict(r) for r in self.db.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, limit))]
+
     # ---- similarity ---------------------------------------------------------------------------
     def similar(self, text_or_vector, k: int = 5, min_score: float = 0.0, topic_id: int | None = None,
-                other_topics_than: int | None = None, exclude: tuple = (), questions: bool | None = None) -> list[dict]:
+                other_topics_than: int | None = None, exclude: tuple = (), questions: bool | None = None,
+                include_faded: bool = False) -> list[dict]:
         """Findings most similar to a text (or a vector): [{...finding, "score"}], best first.
-        questions: None = any finding, False = no open questions, True = only questions."""
+        questions: None = any finding, False = no open questions, True = only questions.
+        include_faded: also findings that sleep let fade (only duplicate checks want them)."""
         vector = self._embed(text_or_vector) if isinstance(text_or_vector, str) else text_or_vector
         if vector is None:
             return []
@@ -473,7 +600,7 @@ class MemoryStore:
                 is_q[r["id"]] = r["kind"] == "question"
 
         def allow(fid):
-            if fid in exclude:
+            if fid in exclude or (not include_faded and fid in self.faded):
                 return False
             if questions is not None and is_q.get(fid) != questions:
                 return False
@@ -489,7 +616,8 @@ class MemoryStore:
     def duplicate_of(self, text: str, topic_id: int | None = None, questions: bool | None = None) -> dict | None:
         """An existing finding that says the same thing (similarity >= finding_duplicate), if any.
         questions: as for similar() - a claim is compared with claims, a question with questions."""
-        hits = self.similar(text, k=1, min_score=self.finding_duplicate, topic_id=topic_id, questions=questions)
+        hits = self.similar(text, k=1, min_score=self.finding_duplicate, topic_id=topic_id, questions=questions,
+                            include_faded=True)                      # a faded detail is still known
         return hits[0] if hits else None
 
     def finding_vector(self, finding_id: int) -> np.ndarray | None:

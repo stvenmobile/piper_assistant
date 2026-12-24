@@ -20,8 +20,10 @@ Rules kept here, whoever writes:
     the wait; a question answered or declined is never asked again
   * a person is created when Piper first hears from them; the starter questions are seeded then
 
-Version 1.3.0 - created 2026-12-01, last modified 2026-12-16
+Version 1.4.0 - created 2026-12-01, last modified 2026-12-24
 History:
+    1.4.0  2026-12-24  context(): a fact that replaced another in the last 90 days says so ("since 3 Dec; before: ..."), so
+                       Piper knows what changed and when (replaced_note, also used for facts about herself).
     1.3.0  2026-12-16  Notes: what someone asked her to remember (add_note, notes, search_notes), and changing or
                        deleting one memory by its key (memories, change_memory) - piper_skills/remember.py.
     1.2.0  2026-12-15  Visit summaries: set_summary, unsummarized, visits; context() carries them, and quotes the last
@@ -70,6 +72,26 @@ NOTE_PRIVATE = re.compile(SENSITIVE.pattern + r"|\b(?:dr|dentist|clinic|appointm
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def replaced_note(db: sqlite3.Connection, table: str, fact: dict, days: int = 90) -> str:
+    """" (since 3 Dec; before: <old fact>)" for a fact that replaced another in the last `days` days, else "" - or, when it
+    corrected a mistake ("that's wrong, it's ..."), " (corrected on 3 Dec; it had been noted wrongly)".
+    table: person_facts or self_facts (both keep the old fact, with superseded_by pointing at the new one)."""
+    if not fact.get("created_at") or fact["created_at"] < (datetime.now(timezone.utc) - timedelta(days=days)).isoformat():
+        return ""
+    old = db.execute(f"SELECT text FROM {table} WHERE superseded_by = ? ORDER BY id DESC LIMIT 1", (fact["id"],)).fetchone()
+    if not old:
+        return ""
+    when = datetime.fromisoformat(fact["created_at"]).astimezone()
+    try:
+        corrected = db.execute("SELECT 1 FROM revisions WHERE item = ? AND item_id = ? AND change = 'corrected'",
+                               (table[:-1], fact["id"])).fetchone()
+    except sqlite3.OperationalError:
+        corrected = None
+    if corrected:                                   # the old one was a mistake: don't present it as their past
+        return f" (corrected on {when.day} {when:%b}; it had been noted wrongly)"
+    return f" (since {when.day} {when:%b}; before: {old[0]})"
 
 
 def _iso(t) -> str:
@@ -489,7 +511,14 @@ class People:
         if not f or f["person_id"] != p["id"] or f["superseded_by"]:
             return False
         if text:
-            self.add_fact(name, text, f["category"], f["kind"], replaces=mid)
+            new = self.add_fact(name, text, f["category"], f["kind"], replaces=mid)
+            try:                                    # a correction, not a change in their life (replaced_note says so)
+                with self.lock, self.db:
+                    self.db.execute("INSERT INTO revisions (ts, item, item_id, change, before, after, why, by)"
+                                    " VALUES (?, 'person_fact', ?, 'corrected', ?, ?, 'they said it was wrong', ?)",
+                                    (now(), new, f["text"], text, p["name"]))
+            except sqlite3.OperationalError:        # a database from before schema v11
+                pass
         else:                                       # and what it had replaced: "forget it" doesn't bring the old one back
             with self.lock, self.db:
                 self.db.execute("WITH RECURSIVE old(id) AS (SELECT ? UNION SELECT pf.id FROM person_facts pf JOIN old"
@@ -514,7 +543,7 @@ class People:
         facts = self.facts(name)
         notes = self.notes(name, private=False, limit=CONTEXT_NOTES)
         total = self.db.execute("SELECT COUNT(*) FROM person_notes WHERE person_id = ?", (p["id"],)).fetchone()[0]
-        stated = [f["text"] for f in facts if f["kind"] == "stated"][:max_facts]
+        stated = [f["text"] + replaced_note(self.db, "person_facts", f) for f in facts if f["kind"] == "stated"][:max_facts]
         asks = [f["text"] for f in sorted(facts, key=lambda f: -f["times"])
                 if f["kind"] == "observed" and f["times"] >= 2][:4]
         from piper_memory.visit_summary import worth_summarizing

@@ -9,9 +9,12 @@ Piper Assistant: State-driven interactive runtime loop with LangGraph Supervisor
 
 By voice: "Piper, please go quiet" -> quiet while running: no greetings, questions, reminders or
 replies, and nothing heard is logged; "Piper, I have a question" brings her back (piper_brain/modes.py).
+Her nightly SLEEP (piper_research/sleep.py on piper-mind) is do-not-disturb time: nobody is answered or greeted,
+no reminders, nothing heard is kept; if someone calls her, her sleeping face shows for a moment.
 
-Version 1.11.0 - created before 2026-11-24 (see git history), last modified 2026-12-19
+Version 1.12.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.12.0 2026-12-24  Do not disturb while she sleeps (research.asleep(), Steve): only the sleeping face, briefly.
     1.11.0 2026-12-19  Start-up logs which code is running: the git commit (piper_brain/version.py), printed and
                        written to the journal, in quiet mode too.
     1.10.0 2026-12-16  "Remember ...", "forget that", "that's wrong, it's ..." change her memory at once
@@ -112,6 +115,7 @@ from piper_skills.meet_person import MeetPerson, is_forget_request
 from piper_vision.client import VisionClient
 
 ENGAGED_TIMEOUT_SECONDS = float(CONFIG["assistant"]["engaged_timeout_seconds"])
+SLEEP_FACE_S = 15.0                   # someone calls her while she sleeps: her sleeping face this long
 running = True
 
 
@@ -224,6 +228,10 @@ def main():
     KEEP_TALK_S = 60 * float(CONFIG["assistant"]["keep_talk_minutes"])
     quiet = False                         # "Piper, please go quiet" until "Piper, I have a question"
 
+    def asleep_now() -> bool:
+        """Her nightly sleep on piper-mind (do not disturb). Only between conversations: one going on carries on."""
+        return state["status"] == "IDLE" and research.asleep()
+
     def line(situation: str, fallback: str, must_include: str | None = None, no_question: bool = False) -> str:
         """What she says in this moment, in her own words (the fallback if the model can't word it in time)."""
         return supervisor.compose(situation, fallback, user=active_user, history=state["messages"],
@@ -250,7 +258,7 @@ def main():
     def logged(listen):
         def wrapper(*a, **k):
             text = listen(*a, **k)
-            if text and not quiet:                     # quiet: nothing she hears is kept
+            if text and not quiet and not asleep_now():     # quiet or asleep: nothing she hears is kept
                 who = heard_by_name()
                 vision.transcript(who, text, role="person")
                 conversation.add(who, text)
@@ -324,7 +332,7 @@ def main():
     def check_reminders():
         """Say any calendar reminders that are due (each once), if the owner is here."""
         nonlocal last_reminder_check
-        if reminders is None or quiet or time.time() - last_reminder_check < 15:
+        if reminders is None or quiet or asleep_now() or time.time() - last_reminder_check < 15:
             return
         last_reminder_check = time.time()
         if not owner_in_view():
@@ -404,6 +412,13 @@ def main():
                 check_reminders()
 
             # 2. State-dependent listening strategy
+            if state["status"] == "IDLE" and asleep_now():
+                # her sleep (sleep.py on piper-mind): do not disturb - nobody is answered, greeted or reminded
+                if listener.listen_for_wake_word_and_command():
+                    expression.sleep(SLEEP_FACE_S)         # asleep, not broken: the sleeping face for a moment
+                    journal.log("STATE", "Asleep", "Someone called her during her sleep; not answered.")
+                continue
+
             if state["status"] == "IDLE" and quiet:
                 # quiet: only "Piper, I have a question" (or "wake up", ...) is heard
                 raw_text = listener.listen_for_wake_word_and_command()

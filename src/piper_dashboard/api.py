@@ -2,8 +2,9 @@
 The dashboard's data: plain functions over a (read-only) MemoryStore, returning JSON-ready dicts.
 server.py maps URLs onto them; tests call them directly.
 
-Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+Version 1.6.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
 History:
+    1.6.0  2026-12-24  research_hold also says whether Piper is asleep (hold.sleep_state): her do-not-disturb time.
     1.5.0  2026-12-18  Her free time: self_detail carries the choices, pause_free_time is the pause switch.
     1.4.0  2026-12-16  Notes: person_notes, add_note, memories, change_memory.
     1.3.0  2026-12-15  add_visit_summary; person_context carries the visit summaries (people.summary_days).
@@ -286,7 +287,7 @@ def research_hold(mem) -> dict:
     """For the Orin: is research running, and is it held for a conversation (piper_research/hold.py)?"""
     from piper_research import hold
     s = status(mem)
-    return {**hold.state(mem.db), "researching": s["researching"], "phase": s["phase"]}
+    return {**hold.state(mem.db), **hold.sleep_state(mem.db), "researching": s["researching"], "phase": s["phase"]}
 
 
 def research_hold_request(db_path, seconds: float = 300, release: bool = False) -> dict:

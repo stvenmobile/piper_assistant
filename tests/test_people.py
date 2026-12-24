@@ -118,7 +118,8 @@ def test_facts_supersede_and_context_shows_current_ones_and_repeated_interests(p
     people.add_fact("Steve", "is building a robot head", "work_and_projects", replaces=old)
     a = people.add_fact("Steve", "the Crusades", "asks_about", kind="observed")
     ctx = people.context("Steve")
-    assert ctx["facts"] == ["is building a robot head"] and ctx["often_asks_about"] == []
+    assert ctx["facts"][0].startswith("is building a robot head (since ") and ctx["facts"][0].endswith("before: is building a rover)")
+    assert len(ctx["facts"]) == 1 and ctx["often_asks_about"] == []
     people.confirm_fact(a)
     ctx = people.context("Steve")
     assert ctx["often_asks_about"] == ["the Crusades"]
@@ -150,7 +151,7 @@ def test_the_tables_appear_in_an_existing_memory_store(tmp_path):
     con.execute("PRAGMA user_version=5")
     con.close()
     m = MemoryStore(path)
-    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert m.db.execute("PRAGMA user_version").fetchone()[0] == 11
     assert m.db.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
 
 

@@ -7,13 +7,16 @@ Pausing research while someone talks to Piper (the Orin's side of piper_research
     hold.wait_ready()    wait until research has let go of the model, then swap the models on
                          the Ollama server: unload the research model, load Piper's chat model
     hold.release()       the conversation is over: research carries on
+    hold.asleep()        is she in her nightly sleep (piper_research/sleep.py)? Do not disturb: main.py answers
+                         nobody then. Asked at most every ASLEEP_S seconds.
 
 Research and conversation share one Ollama (QUANTUM's RTX 5070) and its 12 GB can't hold both
 models, so without this every question first waited for the research model to be swapped out.
 Never raises; if piper-mind can't be reached, it does nothing and Piper answers as before.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-15
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.2.0  2026-12-24  asleep(): her sleep is do-not-disturb time (Steve).
     1.1.0  2026-12-15  The chat model is loaded with llm.num_ctx (another size made Ollama load it twice).
                        researching(): research wants the GPU now, held or not. First version block here.
 """
@@ -26,6 +29,7 @@ import urllib.request
 from piper_brain.config import CONFIG
 
 RENEW_S = 60.0
+ASLEEP_S = 30.0
 
 # what someone says when they only want Piper's attention (no question yet)
 _ATTENTION = re.compile(
@@ -56,6 +60,7 @@ class ResearchHold:
         self.opener = opener or urllib.request.urlopen
         self.held = False
         self.request_id = None
+        self._asleep = (0.0, False)                              # (when asked, the answer)
         self.lock = threading.Lock()
 
     # ---- HTTP --------------------------------------------------------------------------------
@@ -72,6 +77,15 @@ class ResearchHold:
         return self._call(self.mind + "/api/research/hold", timeout=timeout) if self.mind else None
 
     # ---- what main.py calls --------------------------------------------------------------------
+    def asleep(self, clock=time.monotonic) -> bool:
+        """She is in her nightly sleep (do not disturb). False if piper-mind can't be reached."""
+        asked, answer = self._asleep
+        if clock() - asked >= ASLEEP_S:
+            s = self.state()
+            answer = bool(s and s.get("asleep"))
+            self._asleep = (clock(), answer)
+        return answer
+
     def active(self) -> bool:
         """Research is running now (not in its scheduled pause, not already held)."""
         s = self.state()

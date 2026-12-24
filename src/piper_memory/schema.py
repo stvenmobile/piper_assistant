@@ -49,13 +49,21 @@ are views of it).
     self_facts        where she lives, who built her and why, her name, history, makers, hopes
     self_questions    what she would like to ask Steve about herself (self_questions.yaml)
 
+    SLEEP (v11) - what the nightly sleep did to her memory (sleep.py):
+    revisions         every change to a memory: what it said before and after, why, by whom, when (gists, fading,
+                      wear, settled conflicts, changes of position)
+    tensions          two memories that don't fit together, the verdict on them and why; open or settled
+    findings          + folded_into (the gist that now holds it), faded_at (left active memory), worn_at (wording only in
+                      revisions), slept_at (when sleep last looked at it). A gist is a finding of kind 'gist'.
+
     free_choices      her free time (v10): what she was offered each night, what she chose and why, what came of it, and
                       whether she'd choose it again (free_store.py)
 
 Times are ISO-8601 UTC strings. JSON columns hold flexible extras.
 
-Version 1.5.0 - created before 2026-11 (date not recorded), last modified 2026-12-18
+Version 1.6.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
 History:
+    1.6.0  2026-12-24  Schema v11: revisions, tensions; findings.folded_into, faded_at, worn_at, slept_at; finding kind 'gist'.
     1.5.0  2026-12-18  Schema v10: free_choices (her nightly free time).
     1.4.0  2026-12-16  Schema v9: person_notes (what people asked Piper to remember) with full-text search.
     1.3.0  2026-12-15  Schema v8: visit_summaries (visit_summary.py).
@@ -64,10 +72,11 @@ History:
                        First version block in this file.
 """
 
-SCHEMA_VERSION = 10             # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
+SCHEMA_VERSION = 11             # v2: topics.thesis, findings.stance; v3: relevance, stance_reason, judged_by;
                                 # v4: insights, reports, episodes.kind, topics.stage; v5: mastery;
                                 # v6: people (new tables only - created by the DDL); v7: self_facts, self_questions;
-                                # v8: visit_summaries; v9: person_notes; v10: free_choices (new tables only)
+                                # v8: visit_summaries; v9: person_notes; v10: free_choices (new tables only);
+                                # v11: revisions, tensions, findings.folded_into / faded_at / worn_at / slept_at
 
 # upgrades from each older version (applied in order by MemoryStore)
 MIGRATIONS = {
@@ -80,6 +89,10 @@ MIGRATIONS = {
         "ALTER TABLE topics ADD COLUMN stage TEXT NOT NULL DEFAULT 'explore'"],
     5: ["ALTER TABLE topics ADD COLUMN mastery TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE topics ADD COLUMN mastered_at TEXT"],
+    11: ["ALTER TABLE findings ADD COLUMN folded_into INTEGER REFERENCES findings(id) ON DELETE SET NULL",
+         "ALTER TABLE findings ADD COLUMN faded_at TEXT",
+         "ALTER TABLE findings ADD COLUMN worn_at TEXT",
+         "ALTER TABLE findings ADD COLUMN slept_at TEXT"],
 }
 
 # relation types - a small fixed vocabulary, so the graph stays queryable
@@ -100,7 +113,9 @@ RELATIONS = (
     "related_to",      # fallback: linked, nature unclear
 )
 
-FINDING_KINDS = ("fact", "pattern", "quantity", "question")
+FINDING_KINDS = ("fact", "pattern", "quantity", "question", "gist")   # gist: what sleep kept of several findings
+TENSION_VERDICTS = ("open", "outdated", "conditional", "no_conflict", "unresolved", "weighed")
+#   open = not looked at yet; weighed = a conflict with her position, taken into her next position
 FINDING_STATUS = ("new", "confirms", "refines", "contradicts")
 STANCES = ("supports", "challenges", "neutral")          # toward the topic's thesis
 RELEVANCE = ("core", "background", "off_topic")          # to the topic
@@ -287,7 +302,11 @@ CREATE TABLE IF NOT EXISTS findings (
     judged_by   TEXT,                              -- model that judged stance + relevance (NULL = not yet)
     relates_to  INTEGER REFERENCES findings(id),   -- the finding it confirms / refines / contradicts
     created_at  TEXT NOT NULL,
-    embedding   BLOB                               -- float32, unit length (NULL if not embedded yet)
+    embedding   BLOB,                              -- float32, unit length (NULL if not embedded yet)
+    folded_into INTEGER REFERENCES findings(id) ON DELETE SET NULL,   -- the gist that holds it (sleep)
+    faded_at    TEXT,                              -- left active memory (still counts as evidence)
+    worn_at     TEXT,                              -- its wording is kept only in revisions
+    slept_at    TEXT                               -- sleep last looked at it
 );
 
 CREATE TABLE IF NOT EXISTS finding_sources (
@@ -452,4 +471,38 @@ CREATE TABLE IF NOT EXISTS free_choices (
 );
 """
 
-DDL += PEOPLE_DDL + FREE_DDL
+REVISIONS_DDL = """
+CREATE TABLE IF NOT EXISTS revisions (
+    id          INTEGER PRIMARY KEY,
+    ts          TEXT NOT NULL,
+    item        TEXT NOT NULL,                     -- finding | gist | position | ...
+    item_id     INTEGER,
+    change      TEXT NOT NULL,                     -- created | folded | faded | worn | restated | settled | position
+    before      TEXT NOT NULL DEFAULT '',
+    after       TEXT NOT NULL DEFAULT '',
+    why         TEXT NOT NULL DEFAULT '',
+    by          TEXT NOT NULL DEFAULT '',          -- sleep | research | the model
+    topic_id    INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_revisions_item ON revisions(item, item_id);
+CREATE INDEX IF NOT EXISTS ix_revisions_ts ON revisions(ts);
+"""
+SLEEP_DDL = REVISIONS_DDL + """
+CREATE TABLE IF NOT EXISTS tensions (
+    id          INTEGER PRIMARY KEY,
+    topic_id    INTEGER,
+    a_id        INTEGER REFERENCES findings(id) ON DELETE CASCADE,
+    b_id        INTEGER REFERENCES findings(id) ON DELETE CASCADE,   -- NULL: a finding against her position
+    verdict     TEXT NOT NULL DEFAULT 'open',      -- TENSION_VERDICTS
+    weaker      INTEGER,                           -- for 'outdated': the finding that gave way
+    note        TEXT NOT NULL DEFAULT '',          -- why / under which conditions each holds
+    by          TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    settled_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_tensions_a ON tensions(a_id);
+CREATE INDEX IF NOT EXISTS ix_tensions_b ON tensions(b_id);
+"""
+
+DDL += PEOPLE_DDL + FREE_DDL + SLEEP_DDL
+PEOPLE_DDL += REVISIONS_DDL          # the people stores keep corrections there too (people.change_memory)

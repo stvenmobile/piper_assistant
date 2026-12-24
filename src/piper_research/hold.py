@@ -14,6 +14,15 @@ dashboard's other requests), so nothing needs a new connection between the two p
     hold_ended      {}                          written by the research service when it carries on
 
 A hold that isn't renewed simply expires, so a crashed Orin can't leave research paused.
+
+SLEEP (sleep.py) is her do-not-disturb time (Steve, 2026-12-24): sleep_state() says whether she is asleep, from the
+research service's "sleep_started" {"until"} and "slept" events, and the Orin then answers nobody (it shows her
+sleeping face for a moment). A sleep that ends early (nothing left to do) wakes her; one cut short by a crash ends
+at its "until" anyway.
+
+Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
+History:
+    1.1.0  2026-12-24  sleep_state(): is she asleep (do not disturb), and until when. First version block here.
 """
 import json
 import time
@@ -49,6 +58,17 @@ def state(db, now: datetime | None = None) -> dict:
     honoured = bool(held and hon is not None and (rel is None or hon > rel))
     return {"held": held, "until": req[1]["until"] if held else None,
             "request": req[0] if req else None, "honoured": honoured}
+
+
+def sleep_state(db, now: datetime | None = None) -> dict:
+    """{"asleep": bool, "until": UTC ISO time or None}."""
+    now = now or utc_now()
+    row = db.execute("SELECT kind, data FROM events WHERE kind IN ('sleep_started', 'slept') ORDER BY id DESC LIMIT 1").fetchone()
+    if not row or row[0] != "sleep_started":
+        return {"asleep": False, "until": None}
+    until = json.loads(row[1]).get("until")
+    asleep = bool(until) and now < _ts(until)
+    return {"asleep": asleep, "until": until if asleep else None}
 
 
 def request(con, seconds: float) -> int:

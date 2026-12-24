@@ -99,7 +99,8 @@ def test_a_corrected_fact_replaces_the_old_one_and_its_portrait(store):
     store.set_portrait("Steve", "Steve is building a boat.")
     assert store.change_memory("Steve", f"f{old}", "is building a rover")
     ctx = store.context("Steve")
-    assert ctx["facts"] == ["is building a rover"] and ctx["portrait"] == ""
+    assert ctx["facts"][0].startswith("is building a rover (corrected on ") and "boat" not in ctx["facts"][0]
+    assert ctx["portrait"] == ""
 
     class LLM:
         def json(self, system, user, schema, **kw):

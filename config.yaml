@@ -37,6 +37,9 @@ research:
   free_time:
     minutes: 60        # Piper's own time each night (was 30, Steve 2026-12-23; default in piper_brain/config.py)
     max_steps: 8       # questions in it at most (was 4: four questions fit in half an hour)
+  sleep:
+    window: "03:00-05:00"   # two hours while the backlog lasts (Steve 2026-12-24), then back to the default 04:00-05:00
+    tensions_per_night: 150 # the 1,054 old conflicts in about a week (default 30)
 
 weather:
   location: "Matthews,NC"

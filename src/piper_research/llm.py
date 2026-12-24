@@ -11,8 +11,9 @@ The same goes for stopping the service: once the gate's should_stop() is true, t
 dropped and Interrupted raised, so a restart takes a second or two. Work that can't simply be done
 again later (a report, a request from the dashboard) runs inside `with llm.uninterrupted():`.
 
-Version 1.1.0 - created before 2026-11-24 (see git history), last modified 2026-12-16
+Version 1.2.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.2.0  2026-12-24  unload(): frees the model's memory, so the sleep window can use another model.
     1.1.0  2026-12-16  A stop drops the running model call (Interrupted, moved here from loop.py); uninterrupted().
 """
 import contextlib
@@ -56,6 +57,16 @@ class OllamaChat:
         self.last_thinking = ""               # the model's raw thinking on the last call (thinking mode)
         self.gate = None                      # a HoldGate: wait while research is held (service.py sets it)
         self._finish = 0                      # > 0 inside uninterrupted()
+
+    def unload(self):
+        """Ask Ollama to free this model's memory now (before another model is used for a while). Never raises."""
+        body = json.dumps({"model": self.model, "keep_alive": 0}).encode()
+        try:
+            req = urllib.request.Request(self.url.rsplit("/api/", 1)[0] + "/api/generate", body,
+                                         {"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=60).read()
+        except Exception:
+            pass
 
     @contextlib.contextmanager
     def uninterrupted(self):

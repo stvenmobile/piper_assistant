@@ -23,6 +23,11 @@ findings Piper already has for RELATIONSHIPS between them, and keeps the trail o
 When: step() runs synthesis instead of research when the chosen topic is saturating (its recent
 cycles find little new) or after synth_every_max research cycles without one - adaptive, with a
 floor - and not twice in a row on the same topic.
+
+Version 1.1.0 - created before 2026-11 (date not recorded), last modified 2026-12-24
+History:
+    1.1.0  2026-12-24  Faded findings (sleep.py) are left out of the material; gists aren't counted as findings.
+                       First version block in this file.
 """
 from piper_memory.schema import INSIGHT_CONFIDENCE
 from piper_research import prompts as P
@@ -40,7 +45,7 @@ class SynthesisMixin:
         cfg = self.cfg
         if not cfg.get("synthesis", True):
             return False
-        n = self.mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind != 'question'"
+        n = self.mem.db.execute("SELECT COUNT(*) FROM findings WHERE topic_id = ? AND kind NOT IN ('question', 'gist')"
                                 " AND relevance != 'off_topic'", (topic["id"],)).fetchone()[0]
         if n < cfg.get("synth_min_findings", 15):
             return False
@@ -81,9 +86,9 @@ class SynthesisMixin:
         by_concept: dict[int, dict[int, list]] = {}
         for c, t, fid, conf in self.mem.db.execute(
                 "SELECT r.subject_id, f.topic_id, f.id, f.confidence FROM relations r JOIN findings f ON f.id = r.finding_id"
-                " WHERE f.kind != 'question' AND f.relevance != 'off_topic'"
+                " WHERE f.kind != 'question' AND f.relevance != 'off_topic' AND f.faded_at IS NULL"
                 " UNION SELECT r.object_id, f.topic_id, f.id, f.confidence FROM relations r JOIN findings f ON f.id = r.finding_id"
-                " WHERE f.kind != 'question' AND f.relevance != 'off_topic'"):
+                " WHERE f.kind != 'question' AND f.relevance != 'off_topic' AND f.faded_at IS NULL"):
             by_concept.setdefault(c, {}).setdefault(t, []).append((conf, fid))
         # a SPECIFIC concept shared by a few topics - not a hub word ("experience", "brain") that
         # turns up everywhere and links nothing in particular
@@ -118,7 +123,7 @@ class SynthesisMixin:
         for stance in ("supports", "challenges"):
             side[stance] = [r[0] for r in self.mem.db.execute(
                 "SELECT id FROM findings WHERE topic_id = ? AND stance = ? AND kind != 'question'"
-                " AND relevance != 'off_topic' ORDER BY (relevance = 'core') DESC, confidence DESC, id DESC LIMIT 4",
+                " AND relevance != 'off_topic' AND faded_at IS NULL ORDER BY (relevance = 'core') DESC, confidence DESC, id DESC LIMIT 4",
                 (topic["id"], stance))]
         if min(len(side["supports"]), len(side["challenges"])) < 2:
             return None
@@ -133,7 +138,7 @@ class SynthesisMixin:
     def _neighbourhood(self, topic: dict, used: set[str]) -> dict | None:
         seeds = [r[0] for r in self.mem.db.execute(
             "SELECT id FROM findings WHERE topic_id = ? AND kind != 'question' AND relevance = 'core'"
-            " AND embedding IS NOT NULL ORDER BY confidence DESC, id DESC LIMIT 30", (topic["id"],))]
+            " AND faded_at IS NULL AND embedding IS NOT NULL ORDER BY confidence DESC, id DESC LIMIT 30", (topic["id"],))]
         seeds = [s for s in seeds if f"near:{s}" not in used]
         if not seeds:
             return None

@@ -4,8 +4,9 @@ Piper Brain: Central configuration loader - the one place config.yaml is read.
 Every setting has a default here; config.yaml overrides any of them (nested sections are
 merged, so a partial section is fine), and a few environment variables override those.
 
-Version 1.19.0 - created before 2026-11-24 (see git history), last modified 2026-12-20
+Version 1.20.0 - created before 2026-11-24 (see git history), last modified 2026-12-24
 History:
+    1.20.0 2026-12-24  research.sleep: the nightly sleep (piper_research/sleep.py).
     1.19.0 2026-12-20  research.full_papers, reread_limit, reread_abstract, passages_per_page: whole papers, less rereading.
     1.18.0 2026-12-18  maintenance.window: the daily hour when Piper may be shut down for updates; she is told of it.
                        research.free_time: half an hour a night that is hers.
@@ -186,6 +187,21 @@ DEFAULTS: dict = {
             "minutes": 30,
             "new_subjects": 2,            # random Wikipedia articles among the options
             "max_steps": 4,               # at most this many questions, one growing out of the other
+        },
+        "sleep": {                        # piper_research/sleep.py: before consolidation she sorts what she remembers
+            "enabled": True,
+            "window": "04:00-05:00",      #   it ends early when nothing is left (exploring takes the rest)
+            "model": "",                  #   "" = research.model; another is loaded for the window, then unloaded
+            "min_age_days": 3,            #   findings settle this long first
+            "cluster_min": 0.80,          #   similarity to belong together
+            "cluster_min_size": 3,
+            "cluster_max": 12,
+            "fade_after_days": 14,        #   a detail folded into a gist fades this long after
+            "wear_after_days": 90,        #   a faded detail keeps only a trace after this long
+            "off_topic_days": 30,
+            "keep_sources": 3,            #   found on this many pages: kept sharp
+            "tensions_per_night": 30,     #   conflicts looked at each night
+            "revisit_days": 60,
         },
         "windows": [],                    # optional timed windows instead ([] = none), local time; a window
                                           #   may cross midnight ("22:00-06:00"). Env: "01:00-08:00,13:00-14:00"

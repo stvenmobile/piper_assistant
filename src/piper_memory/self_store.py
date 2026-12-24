@@ -13,8 +13,10 @@ Piper herself - what Steve tells her about herself, and the brief of her own res
 The rest of what she knows about herself - her body, models, schedule - the Orin reads from its own
 systems (piper_brain/self_model.py); none of it is stored.
 
-Version 1.3.0 - created 2026-12-01, last modified 2026-12-19
+Version 1.4.0 - created 2026-12-01, last modified 2026-12-24
 History:
+    1.4.0  2026-12-24  A position that changed in the last two weeks says so in her brief, with why (view_changed, from
+                       revisions); a fact about her that replaced another says since when and what it was before.
     1.3.0  2026-12-19  research_brief: changed_mind - how many of her insights later evidence weakened or dropped, and
                        the two most recent. Seen 2026-12-18: asked what she had changed her mind about, she said
                        "nothing yet", with 21 weakened insights in her database.
@@ -30,6 +32,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from piper_memory.free_store import FreeStore
+from piper_memory.people import replaced_note
 from piper_memory.schema import CURRENT_STATUS, PEOPLE_DDL, SELF_CATEGORIES
 
 OUTCOMES = ("answered", "declined")
@@ -64,7 +67,7 @@ def research_brief(con: sqlite3.Connection) -> dict:
         pos = con.execute("SELECT text FROM remarks WHERE topic_id = ? AND kind = 'position' AND superseded_by IS NULL"
                           " ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
         out["in_progress"].append({"name": t["name"], "status": t["status"], "stage": t["stage"],
-                                   "position": first_sentence(pos["text"]) if pos else ""})
+                                   "position": (first_sentence(pos["text"]) + view_changed(con, t["id"])) if pos else ""})
         if t["mastery"] == "candidate":
             out["mastery_candidate"] = t["name"]
     out["changed_mind"] = changed_mind(con)
@@ -83,6 +86,20 @@ def research_brief(con: sqlite3.Connection) -> dict:
             if age < fresh:
                 out[kind] = first_sentence(row["text"], 300) if kind == "overnight" else " ".join(row["text"].split())[:320]
     return out
+
+
+def view_changed(con: sqlite3.Connection, topic_id: int, days: int = 14) -> str:
+    """" (I changed my view on 22 Dec: ...)" when her position on a topic changed in the last `days` days, else ""."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    try:
+        row = con.execute("SELECT ts, why FROM revisions WHERE item = 'position' AND item_id = ? AND ts >= ? AND why != ''"
+                          " ORDER BY id DESC LIMIT 1", (topic_id, since)).fetchone()
+    except sqlite3.OperationalError:                       # a database from before schema v11
+        return ""
+    if not row:
+        return ""
+    when = datetime.fromisoformat(row["ts"]).astimezone()
+    return f" (I changed my view on {when.day} {when:%b}: {first_sentence(row['why'], 160)})"
 
 
 def changed_mind(con: sqlite3.Connection, recent: int = 2) -> dict | None:
@@ -199,5 +216,6 @@ class SelfStore:
                     "conversations": r["n"], "first_conversation": r["first"]}
         except sqlite3.OperationalError:
             pass
-        return {"facts": [{"text": f["text"], "category": f["category"]} for f in self.facts()],
+        return {"facts": [{"text": f["text"] + replaced_note(self.db, "self_facts", f), "category": f["category"]}
+                          for f in self.facts()],
                 "research": research_brief(self.db), "life": life}
